@@ -35,6 +35,8 @@ SINHALA_APPS: Dict[str, str] = {
     "වීඑස් කෝඩ්": "vscode",
     "ස්පොටිෆයි": "spotify",
     "වට්ස්ඇප්": "whatsapp",
+    "කේඑම් ප්ලේයර්": "kmplayer",
+    "කේඑම්ප්ලේයර්": "kmplayer",
 }
 
 
@@ -74,6 +76,34 @@ def route_command(text: str) -> Optional[CommandIntent]:
         return _action("get_time", {})
     if re.search(r"\b(what('s| is) the date|today'?s date|date today|ada dawasa)\b", low) or low in {"date", "දිනය", "අද දවස", "අද දිනය"}:
         return _action("get_date", {})
+
+    # --- Movies / Films (PC-wide search + KMPlayer) ---
+    if re.search(r"^(list movies|list films|show movies|show films|my movies|my films)$", low) or low in {"ෆිල්ම් ලැයිස්තුව", "මගේ ෆිල්ම්"}:
+        return _action("list_movies", {"query": ""})
+    m = re.match(r"^(?:find movie|find film|search movie|search film)\s+(.+)$", low)
+    if m:
+        return _action("list_movies", {"query": m.group(1).strip()})
+    m = re.match(
+        r"^(?:play movie|play film|watch movie|watch film|watch|open movie|open film)\s+(.+)$",
+        low,
+    )
+    if m:
+        q = re.sub(r"\s+(?:in|on|with|using)\s+km\s*player$", "", m.group(1).strip())
+        return _action("play_movie", {"query": q})
+    # Singlish: "avatar film eka danna" / "kgf movie eka play karanna"
+    m = re.match(
+        r"^(.+?)\s+(?:film|movie)(?:\s+eka)?\s+(?:danna|play karanna|open karanna|balanna|hoyala danna)$",
+        low,
+    )
+    if m:
+        return _action("play_movie", {"query": m.group(1).strip()})
+    # Sinhala: "avatar ෆිල්ම් එක දාන්න" / "ෆිල්ම් එක ප්ලේ කරන්න"
+    m = re.match(
+        r"^(.+?)\s+(?:ෆිල්ම්|චිත්‍රපටය)(?:\s+එක)?\s+(?:දාන්න|ප්ලේ කරන්න|ඔපන් කරන්න|ඕපන් කරන්න|හොයලා දාන්න|බලන්න)$",
+        low,
+    )
+    if m:
+        return _action("play_movie", {"query": m.group(1).strip()})
 
     # --- Music Controls ---
     if re.search(r"^(pause|pause music|pause song|music pause)$", low) or low in {"නවත්තන්න", "සින්දුව නවත්තන්න"}:

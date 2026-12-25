@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from agent.email_service import EmailService
+from agent.movies import list_movies as _search_list_movies, play_movie as _search_play_movie
 from config import DATA_DIR, AgentConfig
 
 try:
@@ -82,6 +83,8 @@ WINDOWS_APPS: Dict[str, Tuple[str, str]] = {
     "spotify": ("spotify:", "Spotify"),
     "whatsapp": ("whatsapp:", "WhatsApp"),
     "vlc": ("vlc.exe", "VLC Media Player"),
+    "kmplayer": ("KMPlayer64.exe", "KMPlayer"),
+    "km player": ("KMPlayer64.exe", "KMPlayer"),
     "discord": ("discord:", "Discord"),
     "telegram": ("tg:", "Telegram"),
     "snipping tool": ("snippingtool.exe", "Snipping Tool"),
@@ -342,6 +345,8 @@ class ToolExecutor:
             "next_music": lambda _a: self.music.next_track(),
             "previous_music": lambda _a: self.music.previous_track(),
             "list_music": lambda _a: self.music.list_tracks(),
+            "play_movie": lambda a: self._play_movie(a),
+            "list_movies": lambda a: self._list_movies(a),
             "volume_up": self._volume_up,
             "volume_down": self._volume_down,
             "volume_mute": lambda _a: self._volume_mute(),
@@ -564,12 +569,26 @@ class ToolExecutor:
             limit_int = 5
         return self.email.read_unread(limit=limit_int)
 
+    def _play_movie(self, args: Dict[str, Any]) -> str:
+        return _search_play_movie(
+            query=str(args.get("query", "")),
+            movies_dir=self.config.movies_dir,
+            kmplayer_path=self.config.kmplayer_path,
+        )
+
+    def _list_movies(self, args: Dict[str, Any]) -> str:
+        return _search_list_movies(
+            query=str(args.get("query", "")),
+            movies_dir=self.config.movies_dir,
+        )
+
     def _show_help(self) -> str:
         return (
             "Here's what I can do:\n"
             "• Mode: 'go offline' / 'go online' / 'auto mode' / 'status'\n"
             "• Apps (Offline): 'open chrome', 'open notepad', 'open vscode', 'close notepad'\n"
             "• Music (Offline): 'play music', 'play <song>', 'pause', 'resume', 'next', 'stop', 'list music'\n"
+            "• Movies / KMPlayer (Offline): 'play movie <name>', '<name> film eka danna', '<name> ෆිල්ම් එක දාන්න', 'list movies'\n"
             "• System (Offline): 'volume up/down/mute', 'ram/battery', 'screenshot', 'lock pc', 'shutdown', 'restart'\n"
             "• Notes (Offline): 'note buy milk', 'list notes'\n"
             "• Web & Email (Online): 'search <query>', 'youtube <song>', 'check emails', "

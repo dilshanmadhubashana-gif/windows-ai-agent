@@ -90,6 +90,24 @@ class SettingsWindow(ctk.CTkToplevel):
         enable_entry_clipboard(self.music_dir_entry)
         ctk.CTkButton(folder_row, text="Browse", width=72, command=self._pick_music_dir).pack(side="right")
 
+        ctk.CTkLabel(scroll, text="Movies Folder (optional — blank scans all drives)", anchor="w").pack(fill="x", pady=(4, 0))
+        movies_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        movies_row.pack(fill="x", pady=(2, 6))
+        self.movies_dir_entry = ctk.CTkEntry(movies_row)
+        self.movies_dir_entry.insert(0, config.movies_dir)
+        self.movies_dir_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        enable_entry_clipboard(self.movies_dir_entry)
+        ctk.CTkButton(movies_row, text="Browse", width=72, command=self._pick_movies_dir).pack(side="right")
+
+        ctk.CTkLabel(scroll, text="KMPlayer Path (optional — blank auto-detects)", anchor="w").pack(fill="x", pady=(4, 0))
+        kmp_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        kmp_row.pack(fill="x", pady=(2, 6))
+        self.kmplayer_entry = ctk.CTkEntry(kmp_row)
+        self.kmplayer_entry.insert(0, config.kmplayer_path)
+        self.kmplayer_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        enable_entry_clipboard(self.kmplayer_entry)
+        ctk.CTkButton(kmp_row, text="Browse", width=72, command=self._pick_kmplayer).pack(side="right")
+
         self.vosk_entry = self._add_field(scroll, "Vosk Offline Model Path", config.vosk_model_path)
 
         ctk.CTkLabel(scroll, text="Online Voice Language (Mic STT)", anchor="w").pack(fill="x", pady=(4, 0))
@@ -170,6 +188,21 @@ class SettingsWindow(ctk.CTkToplevel):
             self.music_dir_entry.delete(0, "end")
             self.music_dir_entry.insert(0, chosen)
 
+    def _pick_movies_dir(self) -> None:
+        chosen = filedialog.askdirectory(initialdir=self.movies_dir_entry.get() or None)
+        if chosen:
+            self.movies_dir_entry.delete(0, "end")
+            self.movies_dir_entry.insert(0, chosen)
+
+    def _pick_kmplayer(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Select KMPlayer executable",
+            filetypes=[("Executables", "*.exe"), ("All files", "*.*")],
+        )
+        if chosen:
+            self.kmplayer_entry.delete(0, "end")
+            self.kmplayer_entry.insert(0, chosen)
+
     def _save(self) -> None:
         try:
             updated = AgentConfig(
@@ -181,6 +214,8 @@ class SettingsWindow(ctk.CTkToplevel):
                 gmail_address=self.gmail_entry.get().strip(),
                 gmail_app_password=self.gmail_pw_entry.get().strip().replace(" ", ""),
                 music_dir=self.music_dir_entry.get().strip(),
+                movies_dir=self.movies_dir_entry.get().strip(),
+                kmplayer_path=self.kmplayer_entry.get().strip(),
                 vosk_model_path=self.vosk_entry.get().strip() or "models/vosk-model-small-en-us-0.15",
                 voice_lang=self.lang_menu.get(),
                 sinhala_voice=self.sinhala_voice_menu.get(),

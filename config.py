@@ -41,6 +41,8 @@ class AgentConfig:
     gmail_address: str = ""
     gmail_app_password: str = ""
     music_dir: str = field(default_factory=_default_music_dir)
+    movies_dir: str = ""
+    kmplayer_path: str = ""
     vosk_model_path: str = "models/vosk-model-small-en-us-0.15"
     voice_lang: str = "en-US"
     sinhala_voice: str = "si-LK-SameeraNeural"
@@ -81,6 +83,8 @@ class AgentConfig:
             gmail_address=_get("GMAIL_ADDRESS", ""),
             gmail_app_password=_get("GMAIL_APP_PASSWORD", ""),
             music_dir=music_dir,
+            movies_dir=_get("MOVIES_DIR", ""),
+            kmplayer_path=_get("KMPLAYER_PATH", ""),
             vosk_model_path=_get("VOSK_MODEL_PATH", "models/vosk-model-small-en-us-0.15"),
             voice_lang=_get("VOICE_LANG", "en-US"),
             sinhala_voice=_get("SINHALA_VOICE", "si-LK-SameeraNeural"),
@@ -102,6 +106,8 @@ class AgentConfig:
             "GMAIL_ADDRESS": self.gmail_address,
             "GMAIL_APP_PASSWORD": self.gmail_app_password,
             "MUSIC_DIR": self.music_dir,
+            "MOVIES_DIR": self.movies_dir,
+            "KMPLAYER_PATH": self.kmplayer_path,
             "VOSK_MODEL_PATH": self.vosk_model_path,
             "VOICE_LANG": self.voice_lang,
             "SINHALA_VOICE": self.sinhala_voice,

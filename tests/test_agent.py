@@ -193,5 +193,55 @@ class TestSinhalaTTS(unittest.TestCase):
         engine._speak_sinhala_piper.assert_called_once_with("ආයුබෝවන්")
 
 
+class TestMovies(unittest.TestCase):
+    def test_movie_command_routing(self):
+        self.assertEqual(route_command("play movie avatar"), {"type": "action", "tool": "play_movie", "args": {"query": "avatar"}, "reply": ""})
+        self.assertEqual(route_command("play film spider man in kmplayer")["args"]["query"], "spider man")
+        self.assertEqual(route_command("kgf movie eka danna")["args"]["query"], "kgf")
+        self.assertEqual(route_command("avatar film eka play karanna")["args"]["query"], "avatar")
+        self.assertEqual(route_command("ඇවටාර් ෆිල්ම් එක දාන්න")["args"]["query"], "ඇවටාර්")
+        self.assertEqual(route_command("list movies")["tool"], "list_movies")
+
+    def test_search_movies_fuzzy_and_skip_dirs(self):
+        from agent.movies import search_movies
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            movies = root / "Movies"
+            movies.mkdir()
+            (movies / "Spider-Man.No.Way.Home.2021.1080p.mkv").write_bytes(b"0" * 5000)
+            (movies / "Spider-Man.Sample.mp4").write_bytes(b"0" * 200)
+            sys_dir = root / "Windows"
+            sys_dir.mkdir()
+            (sys_dir / "Spider-Man.fake.mp4").write_bytes(b"0" * 9000)
+
+            found = search_movies("spider man", search_roots=[root])
+            names = [p.name for p, _ in found]
+            self.assertEqual(names[0], "Spider-Man.No.Way.Home.2021.1080p.mkv")
+            self.assertNotIn("Spider-Man.fake.mp4", names)
+
+    def test_play_movie_launches_kmplayer_on_windows(self):
+        from agent import movies as movies_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            film = root / "Avatar.2009.1080p.mkv"
+            film.write_bytes(b"x" * 1024)
+            fake_kmp = root / "KMPlayer64.exe"
+            fake_kmp.write_bytes(b"exe")
+
+            with patch.object(movies_mod, "IS_WINDOWS", True), patch.object(
+                movies_mod.subprocess, "Popen"
+            ) as mock_popen:
+                msg = movies_mod.play_movie(
+                    "avatar",
+                    kmplayer_path=str(fake_kmp),
+                    search_roots=[root],
+                )
+                mock_popen.assert_called_once_with([str(fake_kmp), str(film)])
+                self.assertIn("KMPlayer", msg)
+                self.assertIn("Avatar.2009.1080p.mkv", msg)
+
+
 if __name__ == "__main__":
     unittest.main()

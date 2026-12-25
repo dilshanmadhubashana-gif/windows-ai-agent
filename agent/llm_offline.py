@@ -75,6 +75,7 @@ class OfflineLLM:
             "messages": messages,
             "stream": False,
             "format": "json",
+            "keep_alive": "1m",  # Auto-free ~1GB RAM when idle on 8GB PCs
             "options": {
                 "temperature": 0.2,
                 "num_ctx": 2048,

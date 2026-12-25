@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from agent.core import AgentResponse, HybridAgent
 from config import AgentConfig
+from ui.clipboard import attach_copy_menu, copy_text_to_clipboard, enable_entry_clipboard
 from ui.settings_window import SettingsWindow
 
 
@@ -123,12 +124,12 @@ class AgentApp(ctk.CTk):
         self.quick_bar = ctk.CTkFrame(self, fg_color="#141821", corner_radius=0)
         self.quick_bar.pack(fill="x", padx=0, pady=(0, 0))
         chips = [
-            ("Open Chrome", "open chrome"),
-            ("Play Music", "play music"),
+            ("Chrome", "open chrome"),
+            ("Music", "play music"),
             ("Pause", "pause"),
-            ("Next Song", "next"),
-            ("System Info", "system info"),
-            ("Check Emails", "check emails"),
+            ("Next", "next"),
+            ("RAM", "system info"),
+            ("Emails", "check emails"),
             ("Status", "status"),
             ("Help", "help"),
         ]
@@ -137,12 +138,13 @@ class AgentApp(ctk.CTk):
                 self.quick_bar,
                 text=label,
                 height=26,
+                width=74,
                 corner_radius=12,
                 fg_color="#232a38",
                 hover_color="#313b50",
                 font=ctk.CTkFont(size=11),
                 command=lambda c=cmd: self._send_text(c),
-            ).pack(side="left", padx=4, pady=6)
+            ).pack(side="left", padx=4, pady=6, expand=True)
 
     def _build_input_bar(self) -> None:
         bar = ctk.CTkFrame(self, fg_color="#171b24", corner_radius=0, height=66)
@@ -151,12 +153,13 @@ class AgentApp(ctk.CTk):
 
         self.entry = ctk.CTkEntry(
             bar,
-            placeholder_text="Type a command or chat... (Enter to send)",
+            placeholder_text="Type or paste a command... (Right-click or Ctrl+V)",
             height=40,
             font=ctk.CTkFont(size=13),
         )
         self.entry.pack(side="left", fill="x", expand=True, padx=(14, 8), pady=12)
         self.entry.bind("<Return>", lambda _e: self._on_send_clicked())
+        enable_entry_clipboard(self.entry)
 
         self.mic_btn = ctk.CTkButton(
             bar,
@@ -190,20 +193,23 @@ class AgentApp(ctk.CTk):
         if role == "user":
             bubble = ctk.CTkFrame(row, fg_color="#234e70", corner_radius=12)
             bubble.pack(side="right", anchor="e", padx=(90, 2))
-            ctk.CTkLabel(
+            msg_lbl = ctk.CTkLabel(
                 bubble,
                 text=text,
                 justify="left",
                 wraplength=460,
                 font=ctk.CTkFont(size=13),
                 text_color="#f3f4f6",
-            ).pack(padx=12, pady=(8, 2), anchor="w")
+            )
+            msg_lbl.pack(padx=12, pady=(8, 2), anchor="w")
             ctk.CTkLabel(
                 bubble,
                 text=f"You • {timestamp}",
                 font=ctk.CTkFont(size=10),
                 text_color="#b6d0e6",
             ).pack(padx=12, pady=(0, 6), anchor="e")
+            attach_copy_menu(bubble, lambda t=text: t, self)
+            attach_copy_menu(msg_lbl, lambda t=text: t, self)
         else:
             bubble = ctk.CTkFrame(row, fg_color="#1b212e", corner_radius=12)
             bubble.pack(side="left", anchor="w", padx=(2, 90))
@@ -224,16 +230,36 @@ class AgentApp(ctk.CTk):
                 font=ctk.CTkFont(size=10),
                 text_color="#9ca3af",
             ).pack(side="left", padx=(4, 0))
-            ctk.CTkLabel(
+            copy_btn = ctk.CTkButton(
+                meta,
+                text="Copy",
+                width=42,
+                height=18,
+                corner_radius=5,
+                fg_color="#2a3140",
+                hover_color="#3b4559",
+                font=ctk.CTkFont(size=9),
+            )
+            copy_btn.configure(command=lambda t=text, b=copy_btn: self._copy_bubble_text(t, b))
+            copy_btn.pack(side="right", padx=(12, 0))
+            msg_lbl = ctk.CTkLabel(
                 bubble,
                 text=text,
                 justify="left",
                 wraplength=490,
                 font=ctk.CTkFont(size=13),
                 text_color="#e5e7eb",
-            ).pack(padx=12, pady=(4, 8), anchor="w")
+            )
+            msg_lbl.pack(padx=12, pady=(4, 8), anchor="w")
+            attach_copy_menu(bubble, lambda t=text: t, self)
+            attach_copy_menu(msg_lbl, lambda t=text: t, self)
 
         self.after(40, lambda: self.chat_scroll._parent_canvas.yview_moveto(1.0))
+
+    def _copy_bubble_text(self, text: str, btn: ctk.CTkButton) -> None:
+        copy_text_to_clipboard(self, text)
+        btn.configure(text="Copied")
+        self.after(1200, lambda: btn.configure(text="Copy") if btn.winfo_exists() else None)
 
     def _show_confirm(self, summary: str) -> None:
         self.confirm_label.configure(text=f"⚠ Confirm Action\n{summary}")

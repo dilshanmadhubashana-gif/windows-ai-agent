@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from agent.llm_offline import OfflineLLM
 from config import AgentConfig
+from ui.clipboard import enable_entry_clipboard
 
 
 class SettingsWindow(ctk.CTkToplevel):
@@ -86,6 +87,7 @@ class SettingsWindow(ctk.CTkToplevel):
         self.music_dir_entry = ctk.CTkEntry(folder_row)
         self.music_dir_entry.insert(0, config.music_dir)
         self.music_dir_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        enable_entry_clipboard(self.music_dir_entry)
         ctk.CTkButton(folder_row, text="Browse", width=72, command=self._pick_music_dir).pack(side="right")
 
         self.vosk_entry = self._add_field(scroll, "Vosk Offline Model Path", config.vosk_model_path)
@@ -114,6 +116,7 @@ class SettingsWindow(ctk.CTkToplevel):
         entry = ctk.CTkEntry(parent, show=show)
         entry.insert(0, value or "")
         entry.pack(fill="x", pady=(2, 4))
+        enable_entry_clipboard(entry)
         return entry
 
     def _detect_ollama_models(self) -> None:

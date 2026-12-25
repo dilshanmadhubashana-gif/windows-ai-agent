@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
@@ -33,6 +35,7 @@ VIDEO_EXTENSIONS: Set[str] = {
 }
 
 SUBTITLE_EXTENSIONS: Set[str] = {".srt", ".ass", ".ssa", ".sub", ".vtt"}
+ARCHIVE_EXTENSIONS: Set[str] = {".zip", ".rar", ".7z"}
 
 # Release/encoding tokens ignored when matching a subtitle file to a movie title
 _RELEASE_NOISE_TOKENS: Set[str] = {
@@ -324,6 +327,178 @@ def _subtitle_search_dirs(movie_path: Path, movies_dir: str = "", search_roots: 
     return dirs
 
 
+def _find_archive_tool() -> List[Tuple[str, Path]]:
+    """Locate available external tools for extracting .rar / .7z archives on Windows."""
+    tools: List[Tuple[str, Path]] = []
+    candidates = (
+        ("unrar", r"C:\Program Files\WinRAR\UnRAR.exe"),
+        ("unrar", r"C:\Program Files (x86)\WinRAR\UnRAR.exe"),
+        ("7z", r"C:\Program Files\7-Zip\7z.exe"),
+        ("7z", r"C:\Program Files (x86)\7-Zip\7z.exe"),
+    )
+    for kind, path_str in candidates:
+        p = Path(path_str)
+        if p.is_file():
+            tools.append((kind, p))
+    for kind, name in (("unrar", "unrar"), ("7z", "7z"), ("tar", "tar")):
+        found = shutil.which(name)
+        if found:
+            tools.append((kind, Path(found)))
+    return tools
+
+
+def _pick_best_subtitle(sub_files: Sequence[Path], movie_path: Path) -> Optional[Tuple[Path, bool]]:
+    if not sub_files:
+        return None
+    movie_core = set(_core_title_tokens(movie_path.stem))
+    scored: List[Tuple[Tuple[int, int, int], Path, bool]] = []
+    for sub in sub_files:
+        is_si = _looks_sinhala_subtitle(sub)
+        sub_core = set(_core_title_tokens(sub.stem))
+        overlap = len(movie_core & sub_core) if movie_core else 0
+        ext_prio = 2 if sub.suffix.lower() == ".srt" else 1
+        scored.append(((1 if is_si else 0, ext_prio, overlap), sub, is_si))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    _, best, is_si = scored[0]
+    return (best, is_si)
+
+
+def _extract_subtitle_from_archive(archive_path: Path, movie_path: Path) -> Optional[Tuple[Path, Path, bool]]:
+    """Extract the best matching subtitle from a .zip/.rar/.7z next to movie_path.
+
+    Returns (archive_path, target_sub_path, is_sinhala) or None.
+    """
+    ext = archive_path.suffix.lower()
+    with tempfile.TemporaryDirectory(prefix="agent_sub_") as tmpdir:
+        tmp_root = Path(tmpdir)
+        extracted_subs: List[Path] = []
+
+        if ext == ".zip":
+            try:
+                with zipfile.ZipFile(archive_path, "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        member_ext = Path(info.filename).suffix.lower()
+                        if member_ext not in SUBTITLE_EXTENSIONS:
+                            continue
+                        # Safe basename extraction (prevents Zip Slip path traversal)
+                        safe_name = Path(info.filename).name
+                        if not safe_name:
+                            continue
+                        dest = tmp_root / safe_name
+                        with zf.open(info, "r") as src, open(dest, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                        extracted_subs.append(dest)
+            except (zipfile.BadZipFile, OSError, RuntimeError):
+                return None
+        else:
+            tools = _find_archive_tool()
+            for kind, exe in tools:
+                try:
+                    if kind == "unrar":
+                        cmd = [str(exe), "e", "-o+", "-inul", str(archive_path), str(tmp_root) + os.sep]
+                    elif kind == "7z":
+                        cmd = [str(exe), "e", "-y", f"-o{tmp_root}", str(archive_path)]
+                    else:  # Windows 11 built-in tar.exe (libarchive)
+                        cmd = [str(exe), "-xf", str(archive_path), "-C", str(tmp_root)]
+                    res = subprocess.run(cmd, capture_output=True, timeout=20)
+                    if res.returncode == 0:
+                        extracted_subs = [
+                            p for p in tmp_root.rglob("*")
+                            if p.is_file() and p.suffix.lower() in SUBTITLE_EXTENSIONS
+                        ]
+                        if extracted_subs:
+                            break
+                except (OSError, subprocess.SubprocessError):
+                    continue
+
+        picked = _pick_best_subtitle(extracted_subs, movie_path)
+        if picked is None:
+            return None
+        best_sub, is_si = picked
+        target_sub = movie_path.with_suffix(best_sub.suffix.lower())
+        if target_sub.exists():
+            return (archive_path, target_sub, _looks_sinhala_subtitle(target_sub))
+        try:
+            shutil.copy2(best_sub, target_sub)
+            return (archive_path, target_sub, is_si)
+        except OSError:
+            return None
+
+
+def _score_title_match(movie_set: Set[str], candidate_stem: str) -> Optional[Tuple[int, int]]:
+    sub_core = set(_core_title_tokens(candidate_stem))
+    if not sub_core:
+        return None
+    overlap = len(movie_set & sub_core)
+    ratio = overlap / len(movie_set)
+    strong = (
+        (overlap == len(movie_set))
+        or (overlap >= 2 and ratio >= 0.65)
+        or (len(movie_set) == 1 and overlap == 1)
+    )
+    if not strong:
+        return None
+    tier = 4 if overlap == len(movie_set) else 3
+    return (tier, overlap)
+
+
+def _find_matching_archive(
+    movie_path: Path,
+    movies_dir: str = "",
+    search_roots: Optional[Sequence[Path]] = None,
+) -> Optional[Path]:
+    movie_set = set(_core_title_tokens(movie_path.stem))
+    if not movie_set:
+        return None
+
+    candidates: List[Tuple[Tuple[int, int, int, int], Path]] = []
+    seen_files: Set[str] = set()
+    scan_dirs = _subtitle_search_dirs(movie_path, movies_dir=movies_dir, search_roots=search_roots)
+
+    for idx, folder in enumerate(scan_dirs):
+        max_depth = 3 if idx == 0 else 2
+        base_depth = len(folder.parts)
+        for dirpath, dirnames, filenames in os.walk(folder, onerror=lambda _e: None):
+            depth = len(Path(dirpath).parts) - base_depth
+            if depth >= max_depth:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS and not d.startswith(".")]
+
+            for fname in filenames:
+                ext = os.path.splitext(fname)[1].lower()
+                if ext not in ARCHIVE_EXTENSIONS:
+                    continue
+                arc_path = Path(dirpath) / fname
+                fkey = os.path.normcase(os.path.abspath(arc_path))
+                if fkey in seen_files:
+                    continue
+                seen_files.add(fkey)
+
+                # Skip huge archives (>50 MB) so we never inspect giant game/movie archives
+                try:
+                    if arc_path.stat().st_size > 50 * 1024 * 1024:
+                        continue
+                except OSError:
+                    continue
+
+                score = _score_title_match(movie_set, arc_path.stem)
+                if score is None:
+                    continue
+                tier, overlap = score
+                low = fname.lower()
+                si_hint = 1 if any(tag in low for tag in ("sinhala", "baiscope", "zoom", "sub", "srt", ".si.")) else 0
+                same_folder = 1 if arc_path.parent == movie_path.parent else 0
+                candidates.append(((tier, si_hint, same_folder, overlap), arc_path))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 def find_matching_subtitle(
     movie_path: Path,
     movies_dir: str = "",
@@ -336,8 +511,7 @@ def find_matching_subtitle(
         if exact.is_file():
             return (exact, _looks_sinhala_subtitle(exact))
 
-    movie_core = _core_title_tokens(movie_path.stem)
-    movie_set = set(movie_core)
+    movie_set = set(_core_title_tokens(movie_path.stem))
     if not movie_set:
         return None
 
@@ -346,7 +520,6 @@ def find_matching_subtitle(
     scan_dirs = _subtitle_search_dirs(movie_path, movies_dir=movies_dir, search_roots=search_roots)
 
     for idx, folder in enumerate(scan_dirs):
-        # Scan immediate movie/Subs folders recursively; user roots shallow-to-medium
         max_depth = 3 if idx == 0 else 2
         base_depth = len(folder.parts)
         for dirpath, dirnames, filenames in os.walk(folder, onerror=lambda _e: None):
@@ -366,31 +539,18 @@ def find_matching_subtitle(
                     continue
                 seen_files.add(fkey)
 
-                sub_stem_low = sub_path.stem.lower()
-                movie_stem_low = movie_path.stem.lower()
                 same_folder = 1 if sub_path.parent == movie_path.parent else 0
-
-                if sub_stem_low == movie_stem_low:
+                if sub_path.stem.lower() == movie_path.stem.lower():
                     is_si = _looks_sinhala_subtitle(sub_path)
                     candidates.append(((5, 1 if is_si else 0, same_folder, 99), sub_path, is_si))
                     continue
 
-                sub_core = set(_core_title_tokens(sub_path.stem))
-                if not sub_core:
+                score = _score_title_match(movie_set, sub_path.stem)
+                if score is None:
                     continue
-                overlap = len(movie_set & sub_core)
-                ratio = overlap / len(movie_set)
-                # Require strong match: all tokens, OR >=2 tokens covering >=65%, OR exact single-word title
-                strong = (
-                    (overlap == len(movie_set))
-                    or (overlap >= 2 and ratio >= 0.65)
-                    or (len(movie_set) == 1 and overlap == 1)
-                )
-                if not strong:
-                    continue
+                tier, overlap = score
                 is_si = _looks_sinhala_subtitle(sub_path)
-                match_tier = 4 if overlap == len(movie_set) else 3
-                candidates.append(((match_tier, 1 if is_si else 0, same_folder, overlap), sub_path, is_si))
+                candidates.append(((tier, 1 if is_si else 0, same_folder, overlap), sub_path, is_si))
 
     if not candidates:
         return None
@@ -403,25 +563,33 @@ def prepare_subtitle_for_player(
     movie_path: Path,
     movies_dir: str = "",
     search_roots: Optional[Sequence[Path]] = None,
-) -> Optional[Tuple[Path, Path, bool, bool]]:
-    """Find matching subtitle and ensure <movie_stem>.<ext> exists next to the movie for KMPlayer.
+) -> Optional[Tuple[Path, Path, bool, str]]:
+    """Find (or extract from .zip/.rar/.7z) matching subtitle as <movie_stem>.<ext> next to the movie.
 
-    Returns (source_sub, active_sub, is_sinhala, copied) or None.
+    Returns (source_path, active_sub_path, is_sinhala, mode) where mode is 'ready' | 'copied' | 'extracted'.
     """
     match = find_matching_subtitle(movie_path, movies_dir=movies_dir, search_roots=search_roots)
-    if match is None:
-        return None
-    src_sub, is_si = match
-    target_sub = movie_path.with_suffix(src_sub.suffix.lower())
-    if os.path.normcase(os.path.abspath(src_sub)) == os.path.normcase(os.path.abspath(target_sub)):
-        return (src_sub, target_sub, is_si, False)
-    if target_sub.exists():
-        return (target_sub, target_sub, _looks_sinhala_subtitle(target_sub), False)
-    try:
-        shutil.copy2(src_sub, target_sub)
-        return (src_sub, target_sub, is_si, True)
-    except OSError:
-        return (src_sub, src_sub, is_si, False)
+    if match is not None:
+        src_sub, is_si = match
+        target_sub = movie_path.with_suffix(src_sub.suffix.lower())
+        if os.path.normcase(os.path.abspath(src_sub)) == os.path.normcase(os.path.abspath(target_sub)):
+            return (src_sub, target_sub, is_si, "ready")
+        if target_sub.exists():
+            return (target_sub, target_sub, _looks_sinhala_subtitle(target_sub), "ready")
+        try:
+            shutil.copy2(src_sub, target_sub)
+            return (src_sub, target_sub, is_si, "copied")
+        except OSError:
+            return (src_sub, src_sub, is_si, "ready")
+
+    # Fallback: check matching .zip / .rar / .7z subtitle archives (Baiscopelk / Baiscopewatch style!)
+    arc = _find_matching_archive(movie_path, movies_dir=movies_dir, search_roots=search_roots)
+    if arc is not None:
+        extracted = _extract_subtitle_from_archive(arc, movie_path)
+        if extracted is not None:
+            arc_path, target_sub, is_si = extracted
+            return (arc_path, target_sub, is_si, "extracted")
+    return None
 
 
 def play_movie(
@@ -453,10 +621,12 @@ def play_movie(
     sub_speech = ""
     sub_line = ""
     if sub_info is not None:
-        src_sub, active_sub, is_si, copied = sub_info
+        src_sub, active_sub, is_si, mode = sub_info
         lang_tag = "Sinhala " if is_si else ""
         sub_speech = f" with {lang_tag}subtitles"
-        if copied:
+        if mode == "extracted":
+            sub_line = f"\nSubtitle: Extracted from {src_sub.name} -> {active_sub.name} ({lang_tag}auto-loaded by KMPlayer)"
+        elif mode == "copied":
             sub_line = f"\nSubtitle: Linked {src_sub.name} -> {active_sub.name} ({lang_tag}auto-loaded by KMPlayer)"
         else:
             sub_line = f"\nSubtitle: {active_sub.name} ({lang_tag}auto-loaded by KMPlayer)"

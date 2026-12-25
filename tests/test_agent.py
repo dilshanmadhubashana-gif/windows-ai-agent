@@ -317,6 +317,41 @@ class TestMovies(unittest.TestCase):
                     "Playing Avengers Endgame Encore 2026 with Sinhala subtitles in KMPlayer.",
                 )
 
+    def test_auto_extracts_sinhala_srt_from_zip(self):
+        import zipfile
+        from agent import movies as movies_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dl_dir = root / "Downloads"
+            dl_dir.mkdir()
+            film = dl_dir / "Avengers.Endgame.Encore.2026.IMAX.720p.mkv"
+            film.write_bytes(b"v" * 1024)
+
+            arc = dl_dir / "Avengers Endgame Encore 2026 Sinhala Subtitle.zip"
+            with zipfile.ZipFile(arc, "w") as zf:
+                zf.writestr("sub/Avengers.2026.si.srt", "1\n00:00:01,000 --> 00:00:03,000\nසාදරයෙන් පිළිගනිමු!\n")
+                zf.writestr("readme.txt", "baiscope")
+
+            fake_kmp = root / "KMPlayer64.exe"
+            fake_kmp.write_bytes(b"exe")
+
+            with patch.object(movies_mod, "IS_WINDOWS", True), patch.object(
+                movies_mod.subprocess, "Popen"
+            ) as mock_popen:
+                msg = movies_mod.play_movie(
+                    "avengers endgame",
+                    kmplayer_path=str(fake_kmp),
+                    search_roots=[dl_dir],
+                )
+                expected_srt = film.with_suffix(".srt")
+                self.assertTrue(expected_srt.exists())
+                self.assertIn("සාදරයෙන් පිළිගනිමු", expected_srt.read_text(encoding="utf-8"))
+                self.assertTrue(arc.exists())
+                mock_popen.assert_called_once_with([str(fake_kmp), str(film)])
+                self.assertIn("Extracted from", msg)
+                self.assertIn("Sinhala subtitles", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

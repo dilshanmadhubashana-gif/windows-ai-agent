@@ -346,6 +346,7 @@ class ToolExecutor:
             "previous_music": lambda _a: self.music.previous_track(),
             "list_music": lambda _a: self.music.list_tracks(),
             "play_movie": lambda a: self._play_movie(a),
+            "play_media": lambda a: self._play_media(a),
             "list_movies": lambda a: self._list_movies(a),
             "volume_up": self._volume_up,
             "volume_down": self._volume_down,
@@ -575,6 +576,28 @@ class ToolExecutor:
             movies_dir=self.config.movies_dir,
             kmplayer_path=self.config.kmplayer_path,
         )
+
+    def _play_media(self, args: Dict[str, Any]) -> str:
+        """Smart 'play <title>': check local songs first, then search movies anywhere for KMPlayer."""
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return self.music.play("")
+        q_low = query.lower()
+        tracks = self.music.scan_tracks()
+        for i, track in enumerate(tracks):
+            if q_low in track.stem.lower() or q_low in track.name.lower():
+                return self.music._play_index(i)
+        movie_res = _search_play_movie(
+            query=query,
+            movies_dir=self.config.movies_dir,
+            kmplayer_path=self.config.kmplayer_path,
+        )
+        if movie_res.startswith("Couldn't find a movie matching"):
+            return (
+                f"Couldn't find a song or movie matching '{query}' on your PC. "
+                "Try a shorter word from the filename, or check Music/Movies Folder in Settings."
+            )
+        return movie_res
 
     def _list_movies(self, args: Dict[str, Any]) -> str:
         return _search_list_movies(

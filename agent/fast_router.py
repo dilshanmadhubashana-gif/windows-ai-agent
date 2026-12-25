@@ -121,8 +121,8 @@ def route_command(text: str) -> Optional[CommandIntent]:
     if low in {"සින්දුවක් දාන්න", "සින්දු දාන්න", "සින්දුවක් ප්ලේ කරන්න", "මියුසික් දාන්න"}:
         return _action("play_music", {"query": ""})
 
-    # Play music with optional query
-    m = re.match(r"^(?:play music|play song|play|sinduwak danna)\s*(.*)$", low)
+    # Explicit music commands
+    m = re.match(r"^(?:play music|play song|sinduwak danna)\s*(.*)$", low)
     if m:
         query = m.group(1).strip()
         if query in {"", "music", "song", "a song", "songs", "some music", "my music"}:
@@ -131,6 +131,17 @@ def route_command(text: str) -> Optional[CommandIntent]:
             yt_q = re.sub(r"\s*on youtube$", "", query).strip()
             return _action("play_youtube", {"query": yt_q})
         return _action("play_music", {"query": query})
+
+    # Generic "play <title>" -> try local song first, then fall back to PC-wide movie search (KMPlayer)
+    m = re.match(r"^play\s+(.+)$", low)
+    if m:
+        query = m.group(1).strip()
+        if query in {"music", "song", "a song", "songs", "some music", "my music"}:
+            return _action("play_music", {"query": ""})
+        if re.search(r"\bon youtube\b$", query):
+            yt_q = re.sub(r"\s*on youtube$", "", query).strip()
+            return _action("play_youtube", {"query": yt_q})
+        return _action("play_media", {"query": query})
 
     m = re.match(r"^(.+?)\s+(?:play karanna|danna)$", low)
     if m and any(k in m.group(1) for k in ("music", "song", "sindu", "sinduwa")):

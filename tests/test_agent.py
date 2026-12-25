@@ -242,6 +242,19 @@ class TestMovies(unittest.TestCase):
                 self.assertIn("KMPlayer", msg)
                 self.assertIn("Avatar.2009.1080p.mkv", msg)
 
+    def test_generic_play_falls_back_to_movie(self):
+        intent = route_command("Play O.M Operation Mole (2026)")
+        self.assertEqual(intent["tool"], "play_media")
+        self.assertEqual(intent["args"]["query"], "o.m operation mole (2026)")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp, tts_enabled=False)
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            with patch("agent.tools._search_play_movie", return_value="Playing 'O.M.Operation.Mole.2026.mkv' in KMPlayer.") as mock_movie:
+                resp = agent.process("Play O.M Operation Mole (2026)")
+                mock_movie.assert_called_once()
+                self.assertIn("KMPlayer", resp.text)
+
 
 if __name__ == "__main__":
     unittest.main()

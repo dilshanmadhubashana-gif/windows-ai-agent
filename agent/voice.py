@@ -151,7 +151,7 @@ class VoiceEngine:
             if not stripped:
                 continue
             low = stripped.lower()
-            if low.startswith(("path:", "other matches:")):
+            if low.startswith(("path:", "other matches:", "subtitle:")):
                 continue
             kept_lines.append(stripped)
 

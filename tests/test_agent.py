@@ -276,6 +276,47 @@ class TestMovies(unittest.TestCase):
         fake_engine.stop.assert_called_once()
         self.assertTrue(engine._stop_event.is_set())
 
+    def test_auto_pairs_sinhala_srt_for_kmplayer(self):
+        from agent import movies as movies_mod
+        from agent.voice import VoiceEngine
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            movie_dir = root / "Movies"
+            dl_dir = root / "Downloads"
+            movie_dir.mkdir()
+            dl_dir.mkdir()
+
+            film = movie_dir / "Avengers.Endgame.Encore.2026.IMAX.720p.mkv"
+            film.write_bytes(b"v" * 1024)
+            # Sinhala .srt located in Downloads with slightly different name
+            srt = dl_dir / "Avengers Endgame Encore (2026) - Baiscope.lk.srt"
+            srt.write_text("1\n00:00:01,000 --> 00:00:03,000\nආයුබෝවන්!\n", encoding="utf-8")
+
+            fake_kmp = root / "KMPlayer64.exe"
+            fake_kmp.write_bytes(b"exe")
+
+            with patch.object(movies_mod, "IS_WINDOWS", True), patch.object(
+                movies_mod.subprocess, "Popen"
+            ) as mock_popen:
+                msg = movies_mod.play_movie(
+                    "avengers endgame",
+                    kmplayer_path=str(fake_kmp),
+                    search_roots=[movie_dir, dl_dir],
+                )
+                expected_srt = film.with_suffix(".srt")
+                self.assertTrue(expected_srt.exists())
+                self.assertIn("ආයුබෝවන්", expected_srt.read_text(encoding="utf-8"))
+                self.assertTrue(srt.exists())  # Original file is preserved (copied, not moved)
+                mock_popen.assert_called_once_with([str(fake_kmp), str(film)])
+                self.assertIn("Sinhala subtitles", msg)
+
+                engine = VoiceEngine(Path("models/vosk"))
+                self.assertEqual(
+                    engine._clean_for_speech(msg),
+                    "Playing Avengers Endgame Encore 2026 with Sinhala subtitles in KMPlayer.",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

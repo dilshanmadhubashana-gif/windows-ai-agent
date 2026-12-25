@@ -92,18 +92,36 @@ class SettingsWindow(ctk.CTkToplevel):
 
         self.vosk_entry = self._add_field(scroll, "Vosk Offline Model Path", config.vosk_model_path)
 
-        ctk.CTkLabel(scroll, text="Online Voice Language", anchor="w").pack(fill="x", pady=(4, 0))
+        ctk.CTkLabel(scroll, text="Online Voice Language (Mic STT)", anchor="w").pack(fill="x", pady=(4, 0))
         self.lang_menu = ctk.CTkOptionMenu(scroll, values=["en-US", "si-LK"])
         self.lang_menu.set(config.voice_lang if config.voice_lang in {"en-US", "si-LK"} else "en-US")
         self.lang_menu.pack(fill="x", pady=(2, 6))
 
+        ctk.CTkLabel(scroll, text="Sinhala Voice Reply (Online edge-tts)", anchor="w").pack(fill="x", pady=(4, 0))
+        self.sinhala_voice_menu = ctk.CTkOptionMenu(
+            scroll, values=["si-LK-SameeraNeural", "si-LK-ThiliniNeural"]
+        )
+        self.sinhala_voice_menu.set(
+            config.sinhala_voice
+            if config.sinhala_voice in {"si-LK-SameeraNeural", "si-LK-ThiliniNeural"}
+            else "si-LK-SameeraNeural"
+        )
+        self.sinhala_voice_menu.pack(fill="x", pady=(2, 6))
+
+        self.piper_entry = self._add_field(
+            scroll, "Optional Offline Sinhala Piper Model (.onnx)", config.piper_model_path
+        )
+
         self.tts_var = ctk.BooleanVar(value=config.tts_enabled)
-        ctk.CTkCheckBox(scroll, text="Enable Voice Replies (Offline TTS)", variable=self.tts_var).pack(
+        ctk.CTkCheckBox(scroll, text="Enable Voice Replies (TTS)", variable=self.tts_var).pack(
             anchor="w", pady=(6, 4)
         )
 
+        self.save_status = ctk.CTkLabel(self, text="", font=ctk.CTkFont(size=11), text_color="#f59e0b")
+        self.save_status.pack(fill="x", padx=16, pady=(0, 2))
+
         btn_bar = ctk.CTkFrame(self, fg_color="transparent")
-        btn_bar.pack(fill="x", padx=16, pady=(6, 14))
+        btn_bar.pack(fill="x", padx=16, pady=(4, 14))
         ctk.CTkButton(btn_bar, text="Cancel", fg_color="#444b58", width=100, command=self.destroy).pack(
             side="right", padx=(8, 0)
         )
@@ -153,22 +171,25 @@ class SettingsWindow(ctk.CTkToplevel):
             self.music_dir_entry.insert(0, chosen)
 
     def _save(self) -> None:
-        updated = AgentConfig(
-            agent_mode=self._config.agent_mode,
-            gemini_api_key=self.gemini_key_entry.get().strip(),
-            gemini_model=self.gemini_model_entry.get().strip() or "gemini-2.5-flash",
-            ollama_url=self.ollama_url_entry.get().strip().rstrip("/") or "http://localhost:11434",
-            ollama_model=self.ollama_model_entry.get().strip() or "qwen2.5:1.5b",
-            gmail_address=self.gmail_entry.get().strip(),
-            gmail_app_password=self.gmail_pw_entry.get().strip().replace(" ", ""),
-            music_dir=self.music_dir_entry.get().strip(),
-            vosk_model_path=self.vosk_entry.get().strip() or "models/vosk-model-small-en-us-0.15",
-            voice_lang=self.lang_menu.get(),
-            sinhala_voice=self.sinhala_voice_menu.get(),
-            piper_model_path=self.piper_entry.get().strip() or "models/piper-sinhala/model.onnx",
-            tts_enabled=bool(self.tts_var.get()),
-            tts_rate=self._config.tts_rate,
-        )
-        updated.save()
-        self._on_save(updated)
-        self.destroy()
+        try:
+            updated = AgentConfig(
+                agent_mode=self._config.agent_mode,
+                gemini_api_key=self.gemini_key_entry.get().strip(),
+                gemini_model=self.gemini_model_entry.get().strip() or "gemini-2.5-flash",
+                ollama_url=self.ollama_url_entry.get().strip().rstrip("/") or "http://localhost:11434",
+                ollama_model=self.ollama_model_entry.get().strip() or "qwen2.5:1.5b",
+                gmail_address=self.gmail_entry.get().strip(),
+                gmail_app_password=self.gmail_pw_entry.get().strip().replace(" ", ""),
+                music_dir=self.music_dir_entry.get().strip(),
+                vosk_model_path=self.vosk_entry.get().strip() or "models/vosk-model-small-en-us-0.15",
+                voice_lang=self.lang_menu.get(),
+                sinhala_voice=self.sinhala_voice_menu.get(),
+                piper_model_path=self.piper_entry.get().strip() or "models/piper-sinhala/model.onnx",
+                tts_enabled=bool(self.tts_var.get()),
+                tts_rate=self._config.tts_rate,
+            )
+            updated.save()
+            self._on_save(updated)
+            self.destroy()
+        except Exception as exc:
+            self.save_status.configure(text=f"Save failed: {exc}", text_color="#ef4444")

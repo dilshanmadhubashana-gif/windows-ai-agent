@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import traceback
 
 from agent.core import HybridAgent
 
@@ -62,7 +63,11 @@ def main() -> int:
         run_cli()
         return 0
 
-    launch_gui()
+    try:
+        launch_gui()
+    except Exception:
+        traceback.print_exc()
+        return 1
     return 0
 
 

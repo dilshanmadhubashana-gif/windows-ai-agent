@@ -210,16 +210,14 @@ class AgentApp(ctk.CTk):
             badge_color, badge_text = MODE_BADGE_COLORS.get(mode_used, ("#4b5563", "SYSTEM"))
             meta = ctk.CTkFrame(bubble, fg_color="transparent")
             meta.pack(fill="x", padx=10, pady=(6, 0))
+            badge_pill = ctk.CTkFrame(meta, fg_color=badge_color, corner_radius=6)
+            badge_pill.pack(side="left")
             ctk.CTkLabel(
-                meta,
+                badge_pill,
                 text=badge_text,
                 font=ctk.CTkFont(size=9, weight="bold"),
-                fg_color=badge_color,
-                corner_radius=6,
                 text_color="#ffffff",
-                padx=6,
-                pady=1,
-            ).pack(side="left")
+            ).pack(padx=6, pady=1)
             ctk.CTkLabel(
                 meta,
                 text=f" {timestamp}",

@@ -85,9 +85,11 @@ class AgentApp(ctk.CTk):
 
         self.tts_btn = ctk.CTkButton(
             right,
-            text="🔊" if self.agent.config.tts_enabled else "🔇",
-            width=36,
-            fg_color="#2a3140",
+            text="Voice ON" if self.agent.config.tts_enabled else "Muted",
+            width=74,
+            fg_color="#1f8a70" if self.agent.config.tts_enabled else "#7f1d1d",
+            hover_color="#25a485" if self.agent.config.tts_enabled else "#991b1b",
+            font=ctk.CTkFont(size=11, weight="bold"),
             command=self._toggle_tts,
         )
         self.tts_btn.pack(side="left", padx=(0, 6))
@@ -289,17 +291,27 @@ class AgentApp(ctk.CTk):
         self._refresh_status_badge()
         self._append_message("agent", msg, mode_used="system")
 
+    def _refresh_tts_btn(self) -> None:
+        on = self.agent.config.tts_enabled
+        self.tts_btn.configure(
+            text="Voice ON" if on else "Muted",
+            fg_color="#1f8a70" if on else "#7f1d1d",
+            hover_color="#25a485" if on else "#991b1b",
+        )
+
     def _toggle_tts(self) -> None:
         new_val = not self.agent.config.tts_enabled
         self.agent.config.tts_enabled = new_val
         self.agent.config.save()
         self.agent.voice.tts_enabled = new_val
-        self.tts_btn.configure(text="🔊" if new_val else "🔇")
+        if not new_val:
+            self.agent.voice.stop()
+        self._refresh_tts_btn()
 
     def _open_settings(self) -> None:
         def _apply(updated: AgentConfig) -> None:
             self.agent.reload_config(updated)
-            self.tts_btn.configure(text="🔊" if updated.tts_enabled else "🔇")
+            self._refresh_tts_btn()
             self._refresh_status_badge()
             self._append_message("agent", "Settings saved!", mode_used="system")
 

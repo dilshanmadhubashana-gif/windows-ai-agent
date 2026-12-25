@@ -255,6 +255,27 @@ class TestMovies(unittest.TestCase):
                 mock_movie.assert_called_once()
                 self.assertIn("KMPlayer", resp.text)
 
+    def test_clean_for_speech_strips_path_and_release_tags(self):
+        from agent.voice import VoiceEngine
+
+        engine = VoiceEngine(Path("models/vosk"))
+        raw = (
+            "Playing 'Avengers.Endgame.Encore.2026.IMAX.720p.10bit._.6CH.x265.HEVC-Baiscopewatch.com.mkv' (1.46 GB) in KMPlayer.\n"
+            r"Path: C:\Users\NANEX\Downloads\Avengers.Endgame.Encore.2026.IMAX.720p.10bit._.6CH.x265.HEVC-Baiscopewatch.com.mkv"
+            "\nOther matches: Avengers.Endgame.2019.mkv"
+        )
+        cleaned = engine._clean_for_speech(raw)
+        self.assertEqual(cleaned, "Playing Avengers Endgame Encore 2026 in KMPlayer.")
+        self.assertNotIn("Downloads", cleaned)
+        self.assertNotIn("HEVC", cleaned)
+        self.assertNotIn("1.46", cleaned)
+
+        fake_engine = MagicMock()
+        engine._active_engine = fake_engine
+        engine.stop()
+        fake_engine.stop.assert_called_once()
+        self.assertTrue(engine._stop_event.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()

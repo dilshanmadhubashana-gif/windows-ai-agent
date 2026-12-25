@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,6 +84,28 @@ class VoiceEngine:
         self.piper_model_path = piper_model_path or Path("models/piper-sinhala/model.onnx")
         self._vosk_model = None
         self._tts_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._active_engine = None
+        self._tts_using_mixer = False
+
+    def stop(self) -> None:
+        """Immediately stop any speech currently playing."""
+        self._stop_event.set()
+        engine = self._active_engine
+        if engine is not None:
+            try:
+                engine.stop()
+            except Exception:
+                pass
+        if pygame is not None and self._tts_using_mixer:
+            try:
+                if pygame.mixer.get_init():
+                    pygame.mixer.music.stop()
+                    if hasattr(pygame.mixer.music, "unload"):
+                        pygame.mixer.music.unload()
+            except Exception:
+                pass
+            self._tts_using_mixer = False
 
     def update(
         self,
@@ -102,11 +125,52 @@ class VoiceEngine:
         self.sinhala_voice = sinhala_voice or DEFAULT_SINHALA_VOICE
         if piper_model_path is not None:
             self.piper_model_path = piper_model_path
+        if not tts_enabled:
+            self.stop()
+
+    def _clean_media_title(self, raw_name: str) -> str:
+        """Convert noisy release filename into a clean spoken movie/song title."""
+        name = re.sub(r"\.(mkv|mp4|avi|mov|wmv|flv|webm|m4v|mpg|mpeg|ts|vob|mp3|wav|flac|ogg)$", "", raw_name, flags=re.IGNORECASE)
+        name = re.sub(r"[._]+", " ", name)
+        # Drop noisy release/codec metadata starting at the first tag (keeps title + year!)
+        cut = re.search(
+            r"\b(imax|720p|1080p|2160p|4k|480p|10bit|8bit|bluray|bdrip|web[\s\-]?dl|webrip|dvdrip|hdrip|hdtv|hdr10?|x265|x264|h\.?265|h\.?264|hevc|avc|aac|ac3|eac3|dts|atmos|6ch|5\.?1|2ch|yify|rarbg|psa|ettv|baiscope\w*)\b",
+            name,
+            flags=re.IGNORECASE,
+        )
+        if cut and cut.start() > 1:
+            name = name[: cut.start()]
+        name = re.sub(r"[\-\[\]\(\)]+", " ", name)
+        return re.sub(r"\s+", " ", name).strip()
 
     def _clean_for_speech(self, text: str) -> str:
-        spoken = text.replace("•", "").replace("\n", ". ").strip()
-        if len(spoken) > 320:
-            spoken = spoken[:320] + "..."
+        # Drop technical lines (file paths, alternate matches) that shouldn't be read aloud
+        kept_lines = []
+        for line in (text or "").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            low = stripped.lower()
+            if low.startswith(("path:", "other matches:")):
+                continue
+            kept_lines.append(stripped)
+
+        spoken = ". ".join(kept_lines).replace("•", "")
+        # Clean quoted media filenames: e.g. Playing 'Avengers.Endgame...mkv' (1.46 GB) in KMPlayer.
+        spoken = re.sub(
+            r"'([^']+\.(?:mkv|mp4|avi|mov|wmv|flv|webm|m4v|mpg|mpeg|ts|vob|mp3|wav|flac|ogg))'",
+            lambda m: self._clean_media_title(m.group(1)),
+            spoken,
+            flags=re.IGNORECASE,
+        )
+        # Remove file sizes like (1.46 GB) or (750 MB)
+        spoken = re.sub(r"\(\s*\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB)\s*\)", "", spoken, flags=re.IGNORECASE)
+        # Remove raw Windows file paths and URLs
+        spoken = re.sub(r"[A-Za-z]:\\[^\s]+", "", spoken)
+        spoken = re.sub(r"https?://\S+", "", spoken)
+        spoken = re.sub(r"\s+", " ", spoken).replace(" .", ".").strip()
+        if len(spoken) > 260:
+            spoken = spoken[:260] + "..."
         return spoken
 
     def has_piper_model(self) -> bool:
@@ -118,32 +182,39 @@ class VoiceEngine:
         )
 
     def _play_audio_file(self, audio_path: Path) -> None:
-        """Play MP3/WAV safely via pygame (without clobbering active background music)."""
+        """Play MP3/WAV safely via pygame (cancellable via stop(), won't clobber active music)."""
+        if self._stop_event.is_set() or not self.tts_enabled:
+            return
         if pygame is not None:
             try:
                 if not pygame.mixer.get_init():
                     pygame.mixer.init()
-                # If it's a WAV and music may be playing, use Sound channel so music keeps playing
                 if audio_path.suffix.lower() == ".wav":
                     sound = pygame.mixer.Sound(str(audio_path))
                     channel = sound.play()
                     while channel is not None and channel.get_busy():
+                        if self._stop_event.is_set() or not self.tts_enabled:
+                            channel.stop()
+                            return
                         time.sleep(0.05)
                     return
-                # For MP3 (edge-tts), use mixer.music only if idle so we don't stop user's song
                 if not pygame.mixer.music.get_busy():
+                    self._tts_using_mixer = True
                     pygame.mixer.music.load(str(audio_path))
                     pygame.mixer.music.play()
                     while pygame.mixer.music.get_busy():
+                        if self._stop_event.is_set() or not self.tts_enabled:
+                            pygame.mixer.music.stop()
+                            break
                         time.sleep(0.05)
                     if hasattr(pygame.mixer.music, "unload"):
                         pygame.mixer.music.unload()
+                    self._tts_using_mixer = False
                     return
             except Exception:
-                pass
+                self._tts_using_mixer = False
 
-        # Lightweight Windows WAV fallback
-        if sys.platform == "win32" and audio_path.suffix.lower() == ".wav":
+        if sys.platform == "win32" and audio_path.suffix.lower() == ".wav" and not self._stop_event.is_set():
             try:
                 import winsound
                 winsound.PlaySound(str(audio_path), winsound.SND_FILENAME)
@@ -227,26 +298,36 @@ class VoiceEngine:
         if not spoken:
             return
         with self._tts_lock:
+            if not self.tts_enabled:
+                return
+            self._stop_event.clear()
             if has_sinhala_text(spoken):
-                # 1) Online: crisp Microsoft neural Sinhala voice (Sameera / Thilini)
                 if online and self._speak_sinhala_edge(spoken):
                     return
-                # 2) Offline fallback: optional local Piper Sinhala ONNX voice
                 if self._speak_sinhala_piper(spoken):
                     return
-                # 3) Never pass Sinhala Unicode to English-only Windows SAPI5
                 return
 
             if pyttsx3 is None:
                 return
+            engine = None
             try:
                 engine = pyttsx3.init()
+                self._active_engine = engine
+                if self._stop_event.is_set() or not self.tts_enabled:
+                    return
                 engine.setProperty("rate", self.tts_rate)
                 engine.say(spoken)
                 engine.runAndWait()
-                engine.stop()
             except Exception:
                 pass
+            finally:
+                self._active_engine = None
+                if engine is not None:
+                    try:
+                        engine.stop()
+                    except Exception:
+                        pass
 
     def _record_pcm16(self, duration_sec: float = 5.0) -> bytes:
         if sd is None or np is None:

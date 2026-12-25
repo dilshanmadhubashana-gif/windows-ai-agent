@@ -15,6 +15,29 @@ def _action(tool: str, args: Optional[Dict[str, Any]] = None, reply: str = "") -
     return {"type": "action", "tool": tool, "args": args or {}, "reply": reply}
 
 
+def _chat(reply: str) -> CommandIntent:
+    return {"type": "chat", "reply": reply}
+
+
+# Common Sinhala app names mapped to Windows alias names
+SINHALA_APPS: Dict[str, str] = {
+    "ක්‍රෝම්": "chrome",
+    "ක්රෝම්": "chrome",
+    "ගූගල් ක්‍රෝම්": "chrome",
+    "නෝට්පෑඩ්": "notepad",
+    "නොට්පෑඩ්": "notepad",
+    "කැල්කියුලේටර්": "calculator",
+    "කැල්ක්": "calculator",
+    "පේන්ට්": "paint",
+    "ෆයිල්": "explorer",
+    "එක්ස්ප්ලෝරර්": "explorer",
+    "සෙටින්ග්ස්": "settings",
+    "වීඑස් කෝඩ්": "vscode",
+    "ස්පොටිෆයි": "spotify",
+    "වට්ස්ඇප්": "whatsapp",
+}
+
+
 def route_command(text: str) -> Optional[CommandIntent]:
     """Match common direct commands; return None if an LLM should handle it."""
     raw = text.strip()
@@ -22,35 +45,51 @@ def route_command(text: str) -> Optional[CommandIntent]:
         return None
     low = raw.lower().strip(" .!?")
 
-    # --- Mode toggles ---
-    if re.search(r"^(go offline|offline mode|switch to offline|turn off online|offline yanna|offline karanna)$", low):
+    # --- Instant Greetings & Small Talk (Sinhala + Singlish + English) ---
+    if re.search(r"^(හායි|හායි මචන්|හලෝ|හලෝ මචන්|ආයුබෝවන්|හෙලෝ)$", raw.strip(" .!?")):
+        return _chat("හායි මචන්! කොහොමද? මම ඔයාට අද කොහොමද උදව් කරන්නේ? (උදා: 'නෝට්පෑඩ් ඔපන් කරන්න', 'රැම්', 'සින්දුවක් දාන්න')")
+    if re.search(r"^(කොහොමද|කොහොමද මචන්|හොඳින්ද|සැප සනීප කොහොමද)$", raw.strip(" .!?")):
+        return _chat("මම හොඳින් ඉන්නවා මචන්! ඔයාට කොහොමද? වැඩක් තියෙනවා නම් කියන්න.")
+    if re.search(r"^(සුභ උදෑසනක්|ගුඩ් මෝනින්)$", raw.strip(" .!?")):
+        return _chat("සුභ උදෑසනක් මචන්! අද දවස සුපිරි වෙන්න කියලා ප්‍රාර්ථනා කරනවා.")
+    if re.search(r"^(සුභ රාත්‍රියක්|ගුඩ් නයිට්)$", raw.strip(" .!?")):
+        return _chat("සුභ රාත්‍රියක් මචන්! හොඳට නිදාගන්න.")
+    if re.search(r"^(ස්තූතියි|තැන්ක්ස්|තැන්ක්යූ|ගොඩක් ස්තූතියි|බොහොම ස්තූතියි)$", raw.strip(" .!?")):
+        return _chat("කිසි ප්‍රශ්නයක් නෑ මචන්! තව උදව්වක් ඕන නම් කියන්න.")
+    if re.search(r"^(hi|hello|hey|hi machan|hello machan|hey machan|kohomada|kohomada machan)$", low):
+        return _chat("හායි මචන්! කොහොමද? මම ඔයාට කොහොමද උදව් කරන්නේ?")
+
+    # --- Mode toggles (English + Singlish + Sinhala) ---
+    if re.search(r"^(go offline|offline mode|switch to offline|turn off online|offline yanna|offline karanna)$", low) or low in {"ඔෆ්ලයින්", "ඔෆ්ලයින් යන්න", "ඔෆ්ලයින් කරන්න"}:
         return _action("set_mode", {"mode": "offline"})
-    if re.search(r"^(go online|online mode|switch to online|turn on online|online enna|online karanna)$", low):
+    if re.search(r"^(go online|online mode|switch to online|turn on online|online enna|online karanna)$", low) or low in {"ඔන්ලයින්", "ඔන්ලයින් එන්න", "ඔන්ලයින් කරන්න"}:
         return _action("set_mode", {"mode": "online"})
-    if re.search(r"^(auto mode|switch to auto|mode auto)$", low):
+    if re.search(r"^(auto mode|switch to auto|mode auto)$", low) or low in {"ඔටෝ", "ඔටෝ මෝඩ්"}:
         return _action("set_mode", {"mode": "auto"})
-    if re.search(r"^(mode|status|what mode|check mode|online da|offline da)$", low):
+    if re.search(r"^(mode|status|what mode|check mode|online da|offline da)$", low) or low in {"ඔන්ලයින්ද", "ඔෆ්ලයින්ද", "තත්වය"}:
         return _action("get_status", {})
 
     # --- Time & Date ---
-    if re.search(r"\b(what('s| is) the time|current time|time now|velawa kiyada|welawa kiyada)\b", low) or low == "time":
+    if re.search(r"\b(what('s| is) the time|current time|time now|velawa kiyada|welawa kiyada)\b", low) or low in {"time", "වෙලාව", "වෙලාව කීයද"}:
         return _action("get_time", {})
-    if re.search(r"\b(what('s| is) the date|today'?s date|date today|ada dawasa)\b", low) or low == "date":
+    if re.search(r"\b(what('s| is) the date|today'?s date|date today|ada dawasa)\b", low) or low in {"date", "දිනය", "අද දවස", "අද දිනය"}:
         return _action("get_date", {})
 
     # --- Music Controls ---
-    if re.search(r"^(pause|pause music|pause song|music pause)$", low):
+    if re.search(r"^(pause|pause music|pause song|music pause)$", low) or low in {"නවත්තන්න", "සින්දුව නවත්තන්න"}:
         return _action("pause_music", {})
-    if re.search(r"^(resume|resume music|unpause|continue music|play again)$", low):
+    if re.search(r"^(resume|resume music|unpause|continue music|play again)$", low) or low in {"ආයෙත් දාන්න", "දිගටම දාන්න"}:
         return _action("resume_music", {})
-    if re.search(r"^(stop music|stop song|stop playing|music stop)$", low):
+    if re.search(r"^(stop music|stop song|stop playing|music stop)$", low) or low in {"සින්දු නවත්තන්න", "මියුසික් නවත්තන්න", "සින්දුව ඕෆ් කරන්න"}:
         return _action("stop_music", {})
-    if re.search(r"^(next|next song|next track|skip|skip song|ilaga sinduwa)$", low):
+    if re.search(r"^(next|next song|next track|skip|skip song|ilaga sinduwa)$", low) or low in {"ඊළඟ සින්දුව", "ඊලග සින්දුව", "ඊළඟ"}:
         return _action("next_music", {})
-    if re.search(r"^(prev|previous|previous song|previous track|kalin sinduwa)$", low):
+    if re.search(r"^(prev|previous|previous song|previous track|kalin sinduwa)$", low) or low in {"කලින් සින්දුව", "කලින්"}:
         return _action("previous_music", {})
-    if re.search(r"^(list music|list songs|my songs|show songs|show music)$", low):
+    if re.search(r"^(list music|list songs|my songs|show songs|show music)$", low) or low in {"සින්දු", "සින්දු ලැයිස්තුව", "මගේ සින්දු"}:
         return _action("list_music", {})
+    if low in {"සින්දුවක් දාන්න", "සින්දු දාන්න", "සින්දුවක් ප්ලේ කරන්න", "මියුසික් දාන්න"}:
+        return _action("play_music", {"query": ""})
 
     # Play music with optional query
     m = re.match(r"^(?:play music|play song|play|sinduwak danna)\s*(.*)$", low)
@@ -68,10 +107,17 @@ def route_command(text: str) -> Optional[CommandIntent]:
         cleaned = re.sub(r"\b(music|song|sindu|sinduwa|sinduwak)\b", "", m.group(1)).strip()
         return _action("play_music", {"query": cleaned})
 
+    # --- Sinhala App Open ---
+    m = re.match(r"^(.+?)\s+(?:ඔපන් කරන්න|ඕපන් කරන්න|විවෘත කරන්න|අරින්න)$", low)
+    if m:
+        app_raw = m.group(1).strip()
+        return _action("open_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
+
     # --- App Open / Close ---
     m = re.match(r"^(?:open|launch|start|run)\s+(.+)$", low)
     if m:
         target = m.group(1).strip()
+        target = SINHALA_APPS.get(target, target)
         if re.match(r"^(https?://)?[\w.-]+\.(com|lk|org|net|io|dev|edu|gov)(/.*)?$", target):
             return _action("open_website", {"url": target})
         if target in {"youtube", "google", "gmail", "github", "facebook", "whatsapp web"}:
@@ -88,32 +134,33 @@ def route_command(text: str) -> Optional[CommandIntent]:
 
     m = re.match(r"^(.+?)\s+(?:open karanna|launch karanna)$", low)
     if m:
-        return _action("open_app", {"name": m.group(1).strip()})
+        app_raw = m.group(1).strip()
+        return _action("open_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
 
     m = re.match(r"^(?:close|kill|quit|exit app)\s+(.+)$", low)
     if m:
         app_name = m.group(1).strip()
         if app_name not in {"agent", "this", "window", "yourself"}:
-            return _action("close_app", {"name": app_name})
+            return _action("close_app", {"name": SINHALA_APPS.get(app_name, app_name)})
 
     # --- Volume Controls ---
-    if re.search(r"^(mute|unmute|mute volume|volume mute|sound off)$", low):
+    if re.search(r"^(mute|unmute|mute volume|volume mute|sound off)$", low) or low in {"මියුට්", "මියුට් කරන්න", "සද්දෙ නවත්තන්න"}:
         return _action("volume_mute", {})
-    if re.search(r"^(volume up|increase volume|louder|turn up volume|sound wadi karanna)$", low):
+    if re.search(r"^(volume up|increase volume|louder|turn up volume|sound wadi karanna)$", low) or low in {"සද්දෙ වැඩි කරන්න", "වොලියුම් වැඩි කරන්න"}:
         return _action("volume_up", {"steps": 5})
-    if re.search(r"^(volume down|decrease volume|quieter|lower volume|turn down volume|sound adu karanna)$", low):
+    if re.search(r"^(volume down|decrease volume|quieter|lower volume|turn down volume|sound adu karanna)$", low) or low in {"සද්දෙ අඩු කරන්න", "වොලියුම් අඩු කරන්න"}:
         return _action("volume_down", {"steps": 5})
 
     # --- System Info & Power ---
-    if re.search(r"\b(battery|ram|cpu|system info|pc status|system status|memory usage|disk space)\b", low):
+    if re.search(r"\b(battery|ram|cpu|system info|pc status|system status|memory usage|disk space)\b", low) or low in {"රැම්", "බැටරි", "පද්ධති තොරතුරු", "සිස්ටම් ඉන්ෆෝ"}:
         return _action("system_info", {})
-    if re.search(r"^(take screenshot|screenshot|capture screen)$", low):
+    if re.search(r"^(take screenshot|screenshot|capture screen)$", low) or low in {"ස්ක්‍රීන්ෂොට්", "ස්ක්‍රීන්ෂොට් එකක් ගන්න"}:
         return _action("take_screenshot", {})
-    if re.search(r"^(lock pc|lock screen|lock computer|lock)$", low):
+    if re.search(r"^(lock pc|lock screen|lock computer|lock)$", low) or low in {"ලොක්", "ලොක් කරන්න", "පීසී ලොක් කරන්න"}:
         return _action("lock_pc", {})
-    if re.search(r"^(shutdown|shutdown pc|turn off pc|power off)$", low):
+    if re.search(r"^(shutdown|shutdown pc|turn off pc|power off)$", low) or low in {"ෂට්ඩවුන්", "පීසී ඕෆ් කරන්න"}:
         return _action("shutdown_pc", {})
-    if re.search(r"^(restart|restart pc|reboot|reboot pc)$", low):
+    if re.search(r"^(restart|restart pc|reboot|reboot pc)$", low) or low in {"රීස්ටාර්ට්", "රීස්ටාර්ට් කරන්න"}:
         return _action("restart_pc", {})
     if re.search(r"^(cancel shutdown|abort shutdown|stop shutdown)$", low):
         return _action("cancel_shutdown", {})
@@ -127,7 +174,7 @@ def route_command(text: str) -> Optional[CommandIntent]:
         return _action("play_youtube", {"query": m.group(1).strip()})
 
     # --- Email ---
-    if re.search(r"^(check email|check emails|read email|read emails|my emails|unread emails|inbox)$", low):
+    if re.search(r"^(check email|check emails|read email|read emails|my emails|unread emails|inbox)$", low) or low in {"ඊමේල්", "ඊමේල් බලන්න", "මගේ ඊමේල්"}:
         return _action("read_emails", {"limit": 5})
 
     m = re.match(
@@ -146,14 +193,14 @@ def route_command(text: str) -> Optional[CommandIntent]:
         )
 
     # --- Notes (Offline) ---
-    m = re.match(r"^(?:add note|take note|save note|note)\s*[:\-]?\s+(.+)$", raw, flags=re.IGNORECASE)
+    m = re.match(r"^(?:add note|take note|save note|note|නෝට්)\s*[:\-]?\s+(.+)$", raw, flags=re.IGNORECASE)
     if m:
         return _action("add_note", {"text": m.group(1).strip()})
-    if re.search(r"^(list notes|show notes|my notes|read notes|notes)$", low):
+    if re.search(r"^(list notes|show notes|my notes|read notes|notes)$", low) or low in {"නෝට්ස්", "මගේ නෝට්ස්"}:
         return _action("list_notes", {})
 
     # --- Help ---
-    if low in {"help", "commands", "what can you do"}:
+    if low in {"help", "commands", "what can you do", "උදව්", "මොනවද කරන්න පුළුවන්"}:
         return _action("show_help", {})
 
     return None

@@ -48,6 +48,17 @@ class TestFastRouter(unittest.TestCase):
     def test_unmatched_returns_none(self):
         self.assertIsNone(route_command("explain quantum computing simply"))
 
+    def test_sinhala_unicode_greetings_and_commands(self):
+        hi = route_command("හායි මචන්")
+        self.assertEqual(hi["type"], "chat")
+        self.assertIn("හායි මචන්", hi["reply"])
+        self.assertEqual(route_command("නෝට්පෑඩ් ඔපන් කරන්න"), {"type": "action", "tool": "open_app", "args": {"name": "notepad"}, "reply": ""})
+        self.assertEqual(route_command("ක්‍රෝම් ඔපන් කරන්න")["args"]["name"], "chrome")
+        self.assertEqual(route_command("සින්දුවක් දාන්න")["tool"], "play_music")
+        self.assertEqual(route_command("රැම්")["tool"], "system_info")
+        self.assertEqual(route_command("ඔෆ්ලයින් යන්න")["args"]["mode"], "offline")
+        self.assertEqual(route_command("සද්දෙ වැඩි කරන්න")["tool"], "volume_up")
+
 
 class TestPromptParser(unittest.TestCase):
     def test_parses_fenced_json_action(self):

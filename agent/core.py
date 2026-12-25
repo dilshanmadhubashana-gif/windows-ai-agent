@@ -170,15 +170,17 @@ class HybridAgent:
 
         if self.pending_action is not None:
             low = text.lower().strip(" .!?")
-            if low in {"yes", "y", "ok", "confirm", "do it", "yes please", "ow", "hari", "karanna"}:
+            if low in {"yes", "y", "ok", "confirm", "do it", "yes please", "ow", "hari", "karanna", "ඔව්", "හරි", "කරන්න"}:
                 return self.confirm_pending(True)
-            if low in {"no", "n", "cancel", "stop", "don't", "dont", "epa", "cancel karanna"}:
+            if low in {"no", "n", "cancel", "stop", "don't", "dont", "epa", "cancel karanna", "එපා", "නවත්තන්න"}:
                 return self.confirm_pending(False)
 
         fast_intent = route_command(text)
         effective_online = self.is_effectively_online()
         if fast_intent is not None:
             resp = self._handle_intent(fast_intent, effective_online, source="fast")
+            if any("\u0d80" <= ch <= "\u0dff" for ch in resp.text):
+                resp.speak = False
             self._record_history(text, resp.text)
             return resp
 

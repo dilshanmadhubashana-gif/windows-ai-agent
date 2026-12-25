@@ -45,6 +45,9 @@ _RELEASE_NOISE_TOKENS: Set[str] = {
     "ac3", "eac3", "dts", "atmos", "6ch", "2ch", "yify", "rarbg", "psa",
     "ettv", "baiscopewatch", "baiscopelk", "baiscope", "zoom", "lk", "com",
     "sinhala", "sin", "si", "sub", "subs", "subtitle", "subtitles", "eng", "en",
+    "tamil", "telugu", "hindi", "malayalam", "kannada", "english", "hq",
+    "esub", "esubs", "msub", "dual", "audio", "dd", "org", "truehd", "flac",
+    "mp3", "mp4", "mkv", "rar", "zip", "srt", "ass", "full", "movie", "film",
 }
 
 # Lowercase folder names skipped during full-drive scans for speed and safety
@@ -279,10 +282,22 @@ def list_movies(
 
 
 def _core_title_tokens(stem: str) -> List[str]:
-    """Extract movie title + year tokens, stripping release/encoding tags."""
+    """Extract movie title + year tokens, dropping release/encoding tags."""
     tokens = normalize_name(stem).split()
-    core = [t for t in tokens if t not in _RELEASE_NOISE_TOKENS and (len(t) > 1 or t.isdigit())]
-    return core or tokens
+    kept: List[str] = []
+    for i, t in enumerate(tokens):
+        if t in _RELEASE_NOISE_TOKENS:
+            continue
+        if re.match(r"^\d+(?:gb|mb|kbps|bit|ch|p)$", t):
+            continue
+        if re.match(r"^(?:19|20)\d{2}$", t) and i > 0:
+            kept.append(t)
+            break  # Release metadata (Tamil HQ, 720p, HEVC, DD+5.1...) comes after the year
+        if len(t) > 1 or t.isdigit():
+            kept.append(t)
+    # Strip trailing standalone digits like '5', '1', '2' only if we already have real words
+    words_and_year = [t for t in kept if not t.isdigit() or re.match(r"^(?:19|20)\d{2}$", t)]
+    return words_and_year or kept or tokens
 
 
 def _looks_sinhala_subtitle(sub_path: Path) -> bool:
@@ -333,8 +348,11 @@ def _find_archive_tool() -> List[Tuple[str, Path]]:
     candidates = (
         ("unrar", r"C:\Program Files\WinRAR\UnRAR.exe"),
         ("unrar", r"C:\Program Files (x86)\WinRAR\UnRAR.exe"),
+        ("winrar", r"C:\Program Files\WinRAR\WinRAR.exe"),
+        ("winrar", r"C:\Program Files (x86)\WinRAR\WinRAR.exe"),
         ("7z", r"C:\Program Files\7-Zip\7z.exe"),
         ("7z", r"C:\Program Files (x86)\7-Zip\7z.exe"),
+        ("tar", os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")),
     )
     for kind, path_str in candidates:
         p = Path(path_str)
@@ -398,6 +416,8 @@ def _extract_subtitle_from_archive(archive_path: Path, movie_path: Path) -> Opti
                 try:
                     if kind == "unrar":
                         cmd = [str(exe), "e", "-o+", "-inul", str(archive_path), str(tmp_root) + os.sep]
+                    elif kind == "winrar":
+                        cmd = [str(exe), "e", "-ibck", "-o+", "-y", str(archive_path), str(tmp_root) + os.sep]
                     elif kind == "7z":
                         cmd = [str(exe), "e", "-y", f"-o{tmp_root}", str(archive_path)]
                     else:  # Windows 11 built-in tar.exe (libarchive)

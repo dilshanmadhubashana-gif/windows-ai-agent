@@ -352,6 +352,24 @@ class TestMovies(unittest.TestCase):
                 self.assertIn("Extracted from", msg)
                 self.assertIn("Sinhala subtitles", msg)
 
+    def test_matches_noisy_operation_mole_filename_with_rar(self):
+        from agent import movies as movies_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vid_dir = root / "Downloads" / "Video"
+            dl_dir = root / "Downloads"
+            vid_dir.mkdir(parents=True)
+
+            film = vid_dir / "O.M Operation Mole (2026) Tamil HQ _ - 720p - HEVC - x265 - (DD+5.1 - 192Kbps & AAC 2.0) - 1.2GB - ESub.mkv"
+            film.write_bytes(b"v" * 1024)
+            rar = dl_dir / "O.M.Operation.Mole.2026.Sinhala.Subtitle.rar"
+            rar.write_bytes(b"Rar!")
+
+            self.assertEqual(movies_mod._core_title_tokens(film.stem), ["operation", "mole", "2026"])
+            found_arc = movies_mod._find_matching_archive(film, search_roots=[dl_dir])
+            self.assertEqual(found_arc, rar)
+
 
 if __name__ == "__main__":
     unittest.main()

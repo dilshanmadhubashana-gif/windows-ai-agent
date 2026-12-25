@@ -9,6 +9,7 @@ from typing import Optional
 import customtkinter as ctk
 
 from agent.core import AgentResponse, HybridAgent
+from agent.mobile_remote import MobileRemoteServer
 from config import AgentConfig
 from ui.clipboard import attach_copy_menu, copy_text_to_clipboard, enable_entry_clipboard
 from ui.settings_window import SettingsWindow
@@ -31,10 +32,13 @@ class AgentApp(ctk.CTk):
         self.agent = agent or HybridAgent()
         self.listening = False
         self.busy = False
+        self.remote: Optional[MobileRemoteServer] = None
+        self._remote_win: Optional[ctk.CTkToplevel] = None
 
         self.title("PC AI Agent — Hybrid Offline & Online")
-        self.geometry("760x680")
-        self.minsize(640, 520)
+        self.geometry("820x680")
+        self.minsize(700, 520)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._build_header()
         self._build_chat_area()
@@ -78,7 +82,7 @@ class AgentApp(ctk.CTk):
             right,
             values=["Offline", "Auto", "Online"],
             command=self._on_mode_change,
-            width=210,
+            width=195,
         )
         self.mode_switch.set(self.agent.config.agent_mode.capitalize())
         self.mode_switch.pack(side="left", padx=(0, 8))
@@ -93,6 +97,17 @@ class AgentApp(ctk.CTk):
             command=self._toggle_tts,
         )
         self.tts_btn.pack(side="left", padx=(0, 6))
+
+        self.remote_btn = ctk.CTkButton(
+            right,
+            text="Phone",
+            width=58,
+            fg_color="#2a3140",
+            hover_color="#3b4559",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._open_mobile_remote,
+        )
+        self.remote_btn.pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(right, text="⚙", width=36, fg_color="#2a3140", command=self._open_settings).pack(side="left")
 
@@ -316,6 +331,109 @@ class AgentApp(ctk.CTk):
             self._append_message("agent", "Settings saved!", mode_used="system")
 
         SettingsWindow(self, self.agent.config, on_save=_apply)
+
+    def _on_close(self) -> None:
+        if self.remote is not None:
+            self.remote.stop()
+        self.agent.voice.stop()
+        self.destroy()
+
+    def _on_remote_activity(self, user_text: str, resp: AgentResponse) -> None:
+        def _sync() -> None:
+            self._append_message("user", f"[Phone] {user_text}")
+            if resp.pending_action is not None:
+                self._append_message("agent", resp.text, mode_used=resp.mode_used)
+                self._show_confirm(resp.pending_action.summary)
+            else:
+                self._hide_confirm()
+                self._append_message("agent", resp.text, mode_used=resp.mode_used)
+            self._refresh_tts_btn()
+            self._refresh_status_badge()
+
+        self.after(0, _sync)
+
+    def _open_mobile_remote(self) -> None:
+        if self.remote is None or not self.remote.is_running:
+            self.remote = MobileRemoteServer(
+                agent=self.agent,
+                port=self.agent.config.remote_port,
+                pin=self.agent.config.remote_pin,
+                on_activity=self._on_remote_activity,
+            )
+            try:
+                full_url = self.remote.start()
+            except OSError as exc:
+                self._append_message("agent", f"Couldn't start Mobile Remote: {exc}", mode_used="system")
+                return
+            if not self.agent.config.remote_pin:
+                self.agent.config.remote_pin = self.remote.pin
+                self.agent.config.save()
+            self.remote_btn.configure(fg_color="#1f8a70", text="Phone ON")
+            self._append_message(
+                "agent",
+                f"Android Mobile Remote started!\nOpen in phone Chrome (same Wi-Fi or Hotspot):\n{full_url}\nPIN: {self.remote.pin}",
+                mode_used="system",
+            )
+        else:
+            full_url = self.remote.url(include_pin=True)
+
+        if self._remote_win is not None and self._remote_win.winfo_exists():
+            self._remote_win.focus()
+            return
+
+        win = ctk.CTkToplevel(self)
+        self._remote_win = win
+        win.title("Android Mobile Remote")
+        win.geometry("430x290")
+        win.resizable(False, False)
+        win.transient(self)
+
+        ctk.CTkLabel(win, text="Control PC from your Android phone", font=ctk.CTkFont(size=15, weight="bold")).pack(
+            pady=(16, 6)
+        )
+        ctk.CTkLabel(
+            win,
+            text="Connect phone & PC to the same Wi-Fi\n(or turn ON Phone Mobile Hotspot — works offline!)",
+            font=ctk.CTkFont(size=12),
+            text_color="#9ca3af",
+            justify="center",
+        ).pack(pady=(0, 10))
+
+        base_url = self.remote.url(include_pin=False)
+        info = ctk.CTkFrame(win, fg_color="#1b212e", corner_radius=10)
+        info.pack(fill="x", padx=20, pady=4)
+        ctk.CTkLabel(info, text=f"URL:  {base_url}", font=ctk.CTkFont(size=13, weight="bold")).pack(
+            anchor="w", padx=14, pady=(10, 2)
+        )
+        ctk.CTkLabel(info, text=f"PIN:  {self.remote.pin}", font=ctk.CTkFont(size=14, weight="bold"), text_color="#22c55e").pack(
+            anchor="w", padx=14, pady=(2, 10)
+        )
+
+        ctk.CTkLabel(
+            win,
+            text="Tip: Tap the text box & use Gboard Mic for Sinhala/English voice!",
+            font=ctk.CTkFont(size=11),
+            text_color="#93c5fd",
+        ).pack(pady=(6, 10))
+
+        btns = ctk.CTkFrame(win, fg_color="transparent")
+        btns.pack(fill="x", padx=20, pady=(4, 14))
+
+        def _stop() -> None:
+            if self.remote is not None:
+                self.remote.stop()
+            self.remote_btn.configure(fg_color="#2a3140", text="Phone")
+            self._append_message("agent", "Mobile Remote stopped.", mode_used="system")
+            win.destroy()
+
+        ctk.CTkButton(btns, text="Stop Remote", fg_color="#a33b3b", width=110, command=_stop).pack(side="left")
+        ctk.CTkButton(
+            btns,
+            text="Copy Link + PIN",
+            fg_color="#1f8a70",
+            width=130,
+            command=lambda: copy_text_to_clipboard(win, full_url),
+        ).pack(side="right")
 
     def _on_send_clicked(self) -> None:
         text = self.entry.get().strip()

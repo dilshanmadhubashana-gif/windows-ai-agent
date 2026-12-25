@@ -222,6 +222,8 @@ class SettingsWindow(ctk.CTkToplevel):
                 piper_model_path=self.piper_entry.get().strip() or "models/piper-sinhala/model.onnx",
                 tts_enabled=bool(self.tts_var.get()),
                 tts_rate=self._config.tts_rate,
+                remote_port=self._config.remote_port,
+                remote_pin=self._config.remote_pin,
             )
             updated.save()
             self._on_save(updated)

@@ -49,6 +49,8 @@ class AgentConfig:
     piper_model_path: str = "models/piper-sinhala/model.onnx"
     tts_enabled: bool = True
     tts_rate: int = 175
+    remote_port: int = 8765
+    remote_pin: str = ""
     user_name: str = "machan"
 
     @classmethod
@@ -73,6 +75,11 @@ class AgentConfig:
         except ValueError:
             tts_rate = 175
 
+        try:
+            remote_port = int(_get("REMOTE_PORT", "8765"))
+        except ValueError:
+            remote_port = 8765
+
         music_dir = _get("MUSIC_DIR", _default_music_dir())
         return cls(
             agent_mode=mode,
@@ -91,6 +98,8 @@ class AgentConfig:
             piper_model_path=_get("PIPER_MODEL_PATH", "models/piper-sinhala/model.onnx"),
             tts_enabled=tts_enabled,
             tts_rate=tts_rate,
+            remote_port=remote_port,
+            remote_pin=_get("REMOTE_PIN", ""),
         )
 
     def save(self, env_path: Path | None = None) -> None:
@@ -114,6 +123,8 @@ class AgentConfig:
             "PIPER_MODEL_PATH": self.piper_model_path,
             "TTS_ENABLED": "true" if self.tts_enabled else "false",
             "TTS_RATE": str(self.tts_rate),
+            "REMOTE_PORT": str(self.remote_port),
+            "REMOTE_PIN": self.remote_pin,
         }
         existing.update(updates)
         lines = [

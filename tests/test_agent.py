@@ -371,5 +371,57 @@ class TestMovies(unittest.TestCase):
             self.assertEqual(found_arc, rar)
 
 
+class TestMobileRemote(unittest.TestCase):
+    def test_remote_auth_command_mode_and_tts(self):
+        import json
+        import urllib.error
+        import urllib.request
+        from agent.mobile_remote import MobileRemoteServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp, tts_enabled=True, remote_port=0, remote_pin="4321")
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            agent.config.save = MagicMock()
+            srv = MobileRemoteServer(agent=agent, port=0, pin="4321")
+            try:
+                url = srv.start()
+                base = url.split("/?pin=")[0]
+
+                # HTML page loads without PIN
+                with urllib.request.urlopen(f"{base}/", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("PC AI Remote", resp.read().decode("utf-8"))
+
+                # API rejects missing/wrong PIN
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"{base}/api/state", timeout=5)
+                self.assertEqual(ctx.exception.code, 401)
+
+                # Authorized command runs fast router
+                req = urllib.request.Request(
+                    f"{base}/api/command",
+                    data=json.dumps({"text": "note from android"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Agent-Pin": "4321"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    self.assertIn("Saved note", data["reply"])
+                    self.assertEqual(data["mode_used"], "fast")
+
+                # Toggle TTS mute via remote
+                req_tts = urllib.request.Request(
+                    f"{base}/api/tts",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "X-Agent-Pin": "4321"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_tts, timeout=5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    self.assertFalse(data["tts_enabled"])
+            finally:
+                srv.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

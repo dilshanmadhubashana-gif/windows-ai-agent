@@ -175,7 +175,7 @@ class SettingsWindow(ctk.CTkToplevel):
             updated = AgentConfig(
                 agent_mode=self._config.agent_mode,
                 gemini_api_key=self.gemini_key_entry.get().strip(),
-                gemini_model=self.gemini_model_entry.get().strip() or "gemini-2.5-flash",
+                gemini_model=self.gemini_model_entry.get().strip() or "gemini-3.5-flash-lite",
                 ollama_url=self.ollama_url_entry.get().strip().rstrip("/") or "http://localhost:11434",
                 ollama_model=self.ollama_model_entry.get().strip() or "qwen2.5:1.5b",
                 gmail_address=self.gmail_entry.get().strip(),

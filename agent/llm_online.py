@@ -15,13 +15,13 @@ except ImportError:  # pragma: no cover
 
 
 class OnlineLLM:
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         self.api_key = api_key.strip()
-        self.model = model.strip() or "gemini-2.5-flash"
+        self.model = model.strip() or "gemini-3.5-flash-lite"
 
     def update(self, api_key: str, model: str) -> None:
         self.api_key = api_key.strip()
-        self.model = model.strip() or "gemini-2.5-flash"
+        self.model = model.strip() or "gemini-3.5-flash-lite"
 
     def is_configured(self) -> bool:
         return bool(self.api_key) and genai is not None

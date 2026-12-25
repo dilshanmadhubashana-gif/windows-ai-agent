@@ -7,7 +7,7 @@ Toggle seamlessly between **Offline**, **Auto**, and **Online** modes with both 
 - **Offline / Auto / Online Toggle** — instant switch in the header or via voice/chat (`"go offline"`, `"go online"`, `"auto mode"`). In **Auto** mode, it automatically falls back to offline when internet drops.
 - **Instant Local Router (0 RAM)** — opens apps, plays local music, adjusts volume, locks PC, checks CPU/RAM/battery, saves notes in 0 ms — supports English & Singlish commands!
 - **Offline AI (Ollama)** — works with whatever Ollama model you already have installed! Click **⚙ Settings → Detect** to auto-pick your installed model (for 8GB RAM CPU-only, `qwen2.5:1.5b` or `llama3.2:1b` runs great).
-- **Online AI (Gemini)** — uses `gemini-2.5-flash` via the official `google-genai` SDK for smart chat, email composition, and tool routing.
+- **Online AI (Gemini)** — uses `gemini-3.5-flash-lite` via the official `google-genai` SDK for smart chat, email composition, and tool routing.
 - **Local Music Player** — offline MP3/WAV/OGG/FLAC playback (`play`, `pause`, `resume`, `next`, `previous`, `stop`, `list music`) via `pygame`.
 - **Gmail Integration (Online)** — send emails and read unread inbox messages safely using a Google App Password.
 - **Hybrid Voice** —

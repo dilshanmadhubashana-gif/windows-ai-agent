@@ -35,7 +35,7 @@ def _default_music_dir() -> str:
 class AgentConfig:
     agent_mode: str = "auto"  # "online" | "offline" | "auto"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:1.5b"
     gmail_address: str = ""
@@ -75,7 +75,7 @@ class AgentConfig:
         return cls(
             agent_mode=mode,
             gemini_api_key=_get("GEMINI_API_KEY", ""),
-            gemini_model=_get("GEMINI_MODEL", "gemini-2.5-flash"),
+            gemini_model=_get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             ollama_url=_get("OLLAMA_URL", "http://localhost:11434").rstrip("/"),
             ollama_model=_get("OLLAMA_MODEL", "qwen2.5:1.5b"),
             gmail_address=_get("GMAIL_ADDRESS", ""),

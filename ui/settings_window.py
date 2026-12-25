@@ -164,6 +164,8 @@ class SettingsWindow(ctk.CTkToplevel):
             music_dir=self.music_dir_entry.get().strip(),
             vosk_model_path=self.vosk_entry.get().strip() or "models/vosk-model-small-en-us-0.15",
             voice_lang=self.lang_menu.get(),
+            sinhala_voice=self.sinhala_voice_menu.get(),
+            piper_model_path=self.piper_entry.get().strip() or "models/piper-sinhala/model.onnx",
             tts_enabled=bool(self.tts_var.get()),
             tts_rate=self._config.tts_rate,
         )

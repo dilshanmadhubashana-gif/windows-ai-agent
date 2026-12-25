@@ -162,5 +162,36 @@ class TestOfflineLLMModels(unittest.TestCase):
         self.assertEqual(llm.list_models(), ["llama3.2:1b", "qwen2.5:1.5b"])
 
 
+class TestSinhalaTTS(unittest.TestCase):
+    def test_has_sinhala_text(self):
+        from agent.voice import has_sinhala_text
+
+        self.assertTrue(has_sinhala_text("හායි මචන්!"))
+        self.assertFalse(has_sinhala_text("Hello machan!"))
+
+    def test_online_sinhala_uses_edge_tts_default_sameera(self):
+        from agent.voice import VoiceEngine
+
+        engine = VoiceEngine(Path("models/vosk"))
+        self.assertEqual(engine.sinhala_voice, "si-LK-SameeraNeural")
+        engine._speak_sinhala_edge = MagicMock(return_value=True)
+        engine._speak_sinhala_piper = MagicMock(return_value=False)
+
+        engine.speak("හායි මචන්", online=True)
+        engine._speak_sinhala_edge.assert_called_once_with("හායි මචන්")
+        engine._speak_sinhala_piper.assert_not_called()
+
+    def test_offline_sinhala_falls_back_to_piper(self):
+        from agent.voice import VoiceEngine
+
+        engine = VoiceEngine(Path("models/vosk"))
+        engine._speak_sinhala_edge = MagicMock(return_value=False)
+        engine._speak_sinhala_piper = MagicMock(return_value=True)
+
+        engine.speak("ආයුබෝවන්", online=False)
+        engine._speak_sinhala_edge.assert_not_called()
+        engine._speak_sinhala_piper.assert_called_once_with("ආයුබෝවන්")
+
+
 if __name__ == "__main__":
     unittest.main()

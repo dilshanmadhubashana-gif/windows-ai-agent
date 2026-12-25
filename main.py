@@ -44,7 +44,7 @@ def run_cli() -> None:
         resp = agent.process(user_input)
         print(f"Agent [{resp.mode_used.upper()}]> {resp.text}")
         if resp.speak:
-            agent.voice.speak_async(resp.text)
+            agent.voice.speak_async(resp.text, online=agent.is_effectively_online())
 
 
 def main() -> int:

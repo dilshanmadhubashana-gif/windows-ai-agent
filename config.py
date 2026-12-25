@@ -43,6 +43,8 @@ class AgentConfig:
     music_dir: str = field(default_factory=_default_music_dir)
     vosk_model_path: str = "models/vosk-model-small-en-us-0.15"
     voice_lang: str = "en-US"
+    sinhala_voice: str = "si-LK-SameeraNeural"
+    piper_model_path: str = "models/piper-sinhala/model.onnx"
     tts_enabled: bool = True
     tts_rate: int = 175
     user_name: str = "machan"
@@ -81,6 +83,8 @@ class AgentConfig:
             music_dir=music_dir,
             vosk_model_path=_get("VOSK_MODEL_PATH", "models/vosk-model-small-en-us-0.15"),
             voice_lang=_get("VOICE_LANG", "en-US"),
+            sinhala_voice=_get("SINHALA_VOICE", "si-LK-SameeraNeural"),
+            piper_model_path=_get("PIPER_MODEL_PATH", "models/piper-sinhala/model.onnx"),
             tts_enabled=tts_enabled,
             tts_rate=tts_rate,
         )
@@ -100,6 +104,8 @@ class AgentConfig:
             "MUSIC_DIR": self.music_dir,
             "VOSK_MODEL_PATH": self.vosk_model_path,
             "VOICE_LANG": self.voice_lang,
+            "SINHALA_VOICE": self.sinhala_voice,
+            "PIPER_MODEL_PATH": self.piper_model_path,
             "TTS_ENABLED": "true" if self.tts_enabled else "false",
             "TTS_RATE": str(self.tts_rate),
         }
@@ -113,6 +119,10 @@ class AgentConfig:
 
     def resolved_vosk_path(self) -> Path:
         p = Path(self.vosk_model_path)
+        return p if p.is_absolute() else BASE_DIR / p
+
+    def resolved_piper_path(self) -> Path:
+        p = Path(self.piper_model_path)
         return p if p.is_absolute() else BASE_DIR / p
 
 

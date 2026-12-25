@@ -10,8 +10,9 @@ google-genai>=1.0.0
 # Local Music Playback (offline MP3/WAV/OGG/FLAC)
 pygame>=2.5.2
 
-# Voice (Offline TTS + Hybrid STT without PyAudio wheel issues)
+# Voice (Offline TTS + Online Sinhala Neural TTS + Hybrid STT without PyAudio wheel issues)
 pyttsx3>=2.90
+edge-tts>=6.1.12
 sounddevice>=0.4.6
 numpy>=1.26.0
 SpeechRecognition>=3.10.4

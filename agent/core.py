@@ -51,6 +51,8 @@ class HybridAgent:
             voice_lang=self.config.voice_lang,
             tts_enabled=self.config.tts_enabled,
             tts_rate=self.config.tts_rate,
+            sinhala_voice=self.config.sinhala_voice,
+            piper_model_path=self.config.resolved_piper_path(),
         )
         self.tools = ToolExecutor(
             config=self.config,
@@ -72,6 +74,8 @@ class HybridAgent:
             voice_lang=config.voice_lang,
             tts_enabled=config.tts_enabled,
             tts_rate=config.tts_rate,
+            sinhala_voice=config.sinhala_voice,
+            piper_model_path=config.resolved_piper_path(),
         )
 
     def is_effectively_online(self) -> bool:
@@ -179,8 +183,6 @@ class HybridAgent:
         effective_online = self.is_effectively_online()
         if fast_intent is not None:
             resp = self._handle_intent(fast_intent, effective_online, source="fast")
-            if any("\u0d80" <= ch <= "\u0dff" for ch in resp.text):
-                resp.speak = False
             self._record_history(text, resp.text)
             return resp
 

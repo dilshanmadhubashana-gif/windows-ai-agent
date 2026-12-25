@@ -343,7 +343,7 @@ class AgentApp(ctk.CTk):
             self._append_message("agent", resp.text, mode_used=resp.mode_used)
 
         if resp.speak and resp.text:
-            self.agent.voice.speak_async(resp.text)
+            self.agent.voice.speak_async(resp.text, online=self.agent.is_effectively_online())
 
     def _on_mic_clicked(self) -> None:
         if self.listening or self.busy:

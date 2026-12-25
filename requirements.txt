@@ -1,0 +1,18 @@
+# Core GUI & Config
+customtkinter>=5.2.2
+python-dotenv>=1.0.1
+psutil>=5.9.8
+Pillow>=10.2.0
+
+# Online AI (Gemini - official SDK)
+google-genai>=1.0.0
+
+# Local Music Playback (offline MP3/WAV/OGG/FLAC)
+pygame>=2.5.2
+
+# Voice (Offline TTS + Hybrid STT without PyAudio wheel issues)
+pyttsx3>=2.90
+sounddevice>=0.4.6
+numpy>=1.26.0
+SpeechRecognition>=3.10.4
+vosk>=0.3.45

@@ -1,0 +1,578 @@
+"""Windows PC tools: apps, local music player, volume, system controls, notes, web, email."""
+
+from __future__ import annotations
+
+import ctypes
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.parse
+import webbrowser
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from agent.email_service import EmailService
+from config import DATA_DIR, AgentConfig
+
+try:
+    import psutil
+except ImportError:  # pragma: no cover
+    psutil = None
+
+try:
+    import pygame
+except ImportError:  # pragma: no cover
+    pygame = None
+
+try:
+    from PIL import ImageGrab
+except ImportError:  # pragma: no cover
+    ImageGrab = None
+
+
+IS_WINDOWS = sys.platform == "win32"
+
+ONLINE_ONLY_TOOLS: Set[str] = {
+    "open_website",
+    "web_search",
+    "play_youtube",
+    "send_email",
+    "read_emails",
+}
+
+CONFIRMATION_TOOLS: Set[str] = {
+    "send_email",
+    "shutdown_pc",
+    "restart_pc",
+    "close_app",
+    "delete_note",
+}
+
+WINDOWS_APPS: Dict[str, Tuple[str, str]] = {
+    "chrome": ("chrome.exe", "Google Chrome"),
+    "google chrome": ("chrome.exe", "Google Chrome"),
+    "edge": ("msedge.exe", "Microsoft Edge"),
+    "microsoft edge": ("msedge.exe", "Microsoft Edge"),
+    "firefox": ("firefox.exe", "Firefox"),
+    "brave": ("brave.exe", "Brave"),
+    "notepad": ("notepad.exe", "Notepad"),
+    "calculator": ("calc.exe", "Calculator"),
+    "calc": ("calc.exe", "Calculator"),
+    "explorer": ("explorer.exe", "File Explorer"),
+    "file explorer": ("explorer.exe", "File Explorer"),
+    "files": ("explorer.exe", "File Explorer"),
+    "paint": ("mspaint.exe", "Paint"),
+    "cmd": ("cmd.exe", "Command Prompt"),
+    "command prompt": ("cmd.exe", "Command Prompt"),
+    "terminal": ("wt.exe", "Windows Terminal"),
+    "powershell": ("powershell.exe", "PowerShell"),
+    "task manager": ("taskmgr.exe", "Task Manager"),
+    "control panel": ("control.exe", "Control Panel"),
+    "settings": ("ms-settings:", "Windows Settings"),
+    "vscode": ("code", "VS Code"),
+    "vs code": ("code", "VS Code"),
+    "code": ("code", "VS Code"),
+    "visual studio code": ("code", "VS Code"),
+    "word": ("winword.exe", "Microsoft Word"),
+    "excel": ("excel.exe", "Microsoft Excel"),
+    "powerpoint": ("powerpnt.exe", "PowerPoint"),
+    "spotify": ("spotify:", "Spotify"),
+    "whatsapp": ("whatsapp:", "WhatsApp"),
+    "vlc": ("vlc.exe", "VLC Media Player"),
+    "discord": ("discord:", "Discord"),
+    "telegram": ("tg:", "Telegram"),
+    "snipping tool": ("snippingtool.exe", "Snipping Tool"),
+}
+
+PROCESS_ALIASES: Dict[str, str] = {
+    "chrome": "chrome.exe",
+    "google chrome": "chrome.exe",
+    "edge": "msedge.exe",
+    "firefox": "firefox.exe",
+    "brave": "brave.exe",
+    "notepad": "notepad.exe",
+    "calculator": "CalculatorApp.exe",
+    "calc": "CalculatorApp.exe",
+    "paint": "mspaint.exe",
+    "vscode": "Code.exe",
+    "vs code": "Code.exe",
+    "code": "Code.exe",
+    "spotify": "Spotify.exe",
+    "vlc": "vlc.exe",
+    "discord": "Discord.exe",
+    "telegram": "Telegram.exe",
+    "word": "WINWORD.EXE",
+    "excel": "EXCEL.EXE",
+}
+
+AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg", ".flac", ".m4a"}
+
+VK_VOLUME_MUTE = 0xAD
+VK_VOLUME_DOWN = 0xAE
+VK_VOLUME_UP = 0xAF
+
+
+def _press_vk_windows(vk_code: int, times: int = 1) -> None:
+    if not IS_WINDOWS:
+        raise RuntimeError("Volume control is available on Windows.")
+    user32 = ctypes.windll.user32
+    KEYEVENTF_KEYUP = 0x0002
+    for _ in range(max(1, times)):
+        user32.keybd_event(vk_code, 0, 0, 0)
+        user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+
+
+class MusicPlayer:
+    """Offline local music player backed by pygame.mixer with OS fallback."""
+
+    def __init__(self, music_dir: str) -> None:
+        self.music_dir = music_dir
+        self.playlist: List[Path] = []
+        self.current_index: int = -1
+        self.paused: bool = False
+        self._mixer_ready: bool = False
+
+    def set_directory(self, music_dir: str) -> None:
+        self.music_dir = music_dir
+        self.playlist = []
+        self.current_index = -1
+
+    def _ensure_mixer(self) -> bool:
+        if pygame is None:
+            return False
+        if not self._mixer_ready:
+            try:
+                pygame.mixer.init()
+                self._mixer_ready = True
+            except Exception:
+                return False
+        return True
+
+    def scan_tracks(self) -> List[Path]:
+        folder = Path(self.music_dir).expanduser()
+        if not folder.exists() or not folder.is_dir():
+            return []
+        tracks: List[Path] = []
+        for p in sorted(folder.rglob("*")):
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS:
+                tracks.append(p)
+        self.playlist = tracks
+        return tracks
+
+    def list_tracks(self, limit: int = 15) -> str:
+        tracks = self.scan_tracks()
+        if not tracks:
+            return f"No music files found in {self.music_dir}. Drop MP3/WAV files there or change Music Folder in Settings."
+        shown = tracks[:limit]
+        lines = [f"Music library ({len(tracks)} tracks in {self.music_dir}):"]
+        for i, t in enumerate(shown, 1):
+            lines.append(f"{i}. {t.stem}")
+        if len(tracks) > limit:
+            lines.append(f"...and {len(tracks) - limit} more.")
+        return "\n".join(lines)
+
+    def _play_index(self, idx: int) -> str:
+        if not self.playlist:
+            self.scan_tracks()
+        if not self.playlist:
+            return f"No music files found in {self.music_dir}. Add MP3/WAV files or update Music Folder in Settings."
+        idx = idx % len(self.playlist)
+        track = self.playlist[idx]
+        self.current_index = idx
+        self.paused = False
+
+        if self._ensure_mixer():
+            try:
+                pygame.mixer.music.load(str(track))
+                pygame.mixer.music.play()
+                return f"Playing: {track.stem}"
+            except Exception as exc:
+                if IS_WINDOWS:
+                    os.startfile(str(track))  # type: ignore[attr-defined]
+                    return f"Opened in default player: {track.stem}"
+                return f"Couldn't play '{track.name}': {exc}"
+        elif IS_WINDOWS:
+            os.startfile(str(track))  # type: ignore[attr-defined]
+            return f"Opened in default player: {track.stem}"
+        return f"Selected track: {track.stem} (install pygame for built-in playback)."
+
+    def play(self, query: str = "") -> str:
+        tracks = self.scan_tracks()
+        if not tracks:
+            return f"No music files found in {self.music_dir}. Add some MP3/WAV files or change the folder in Settings."
+        q = (query or "").strip().lower()
+        if not q:
+            return self._play_index(0 if self.current_index < 0 else self.current_index)
+        for i, track in enumerate(tracks):
+            if q in track.stem.lower() or q in track.name.lower():
+                return self._play_index(i)
+        return f"No local song matched '{query}'. Try 'list music' to see available tracks."
+
+    def pause(self) -> str:
+        if self._mixer_ready and pygame is not None:
+            pygame.mixer.music.pause()
+            self.paused = True
+            return "Music paused."
+        return "No built-in music is currently playing."
+
+    def resume(self) -> str:
+        if self._mixer_ready and pygame is not None:
+            pygame.mixer.music.unpause()
+            self.paused = False
+            return "Music resumed."
+        return "Nothing paused to resume."
+
+    def stop(self) -> str:
+        if self._mixer_ready and pygame is not None:
+            pygame.mixer.music.stop()
+            self.paused = False
+            return "Music stopped."
+        return "Music is already stopped."
+
+    def next_track(self) -> str:
+        return self._play_index(self.current_index + 1)
+
+    def previous_track(self) -> str:
+        return self._play_index(self.current_index - 1)
+
+
+class NotesStore:
+    """Simple local JSON notes storage (100% offline)."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or (DATA_DIR / "notes.json")
+
+    def _load(self) -> List[Dict[str, str]]:
+        if not self.path.exists():
+            return []
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, json.JSONDecodeError):
+            return []
+
+    def _save(self, notes: List[Dict[str, str]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(notes, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def add(self, text: str) -> str:
+        clean = (text or "").strip()
+        if not clean:
+            return "Note text cannot be empty."
+        notes = self._load()
+        notes.append(
+            {
+                "text": clean,
+                "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            }
+        )
+        self._save(notes)
+        return f"Saved note #{len(notes)}: {clean}"
+
+    def list_notes(self) -> str:
+        notes = self._load()
+        if not notes:
+            return "You don't have any notes yet. Try: 'note buy milk'"
+        lines = ["Your notes:"]
+        for i, n in enumerate(notes, 1):
+            lines.append(f"{i}. {n.get('text', '')} ({n.get('created_at', '')})")
+        return "\n".join(lines)
+
+    def delete(self, index: int) -> str:
+        notes = self._load()
+        if index < 1 or index > len(notes):
+            return f"Note #{index} doesn't exist. You have {len(notes)} notes."
+        removed = notes.pop(index - 1)
+        self._save(notes)
+        return f"Deleted note #{index}: {removed.get('text', '')}"
+
+
+class ToolExecutor:
+    """Executes safe, modular local & online actions for the AI Agent."""
+
+    def __init__(
+        self,
+        config: AgentConfig,
+        email_service: EmailService,
+        music_player: MusicPlayer,
+        notes_store: NotesStore,
+        on_set_mode: Optional[Callable[[str], str]] = None,
+        on_get_status: Optional[Callable[[], str]] = None,
+    ) -> None:
+        self.config = config
+        self.email = email_service
+        self.music = music_player
+        self.notes = notes_store
+        self.on_set_mode = on_set_mode
+        self.on_get_status = on_get_status
+
+    def describe_confirmation(self, tool: str, args: Dict[str, Any]) -> str:
+        if tool == "send_email":
+            return (
+                "Send this email?\n"
+                f"To: {args.get('to', '')}\n"
+                f"Subject: {args.get('subject', '')}\n"
+                f"Body: {args.get('body', '')}"
+            )
+        if tool == "shutdown_pc":
+            return "Are you sure you want to shut down your PC in 10 seconds?"
+        if tool == "restart_pc":
+            return "Are you sure you want to restart your PC in 10 seconds?"
+        if tool == "close_app":
+            return f"Close '{args.get('name', '')}'? Unsaved work inside it may be lost."
+        if tool == "delete_note":
+            return f"Delete note #{args.get('index', '')}?"
+        return f"Confirm action '{tool}' with {args}?"
+
+    def execute(self, tool: str, args: Dict[str, Any]) -> str:
+        handlers: Dict[str, Callable[[Dict[str, Any]], str]] = {
+            "set_mode": self._set_mode,
+            "get_status": self._get_status,
+            "get_time": lambda _a: f"It's {datetime.datetime.now().strftime('%I:%M %p')}.",
+            "get_date": lambda _a: f"Today is {datetime.datetime.now().strftime('%A, %B %d, %Y')}.",
+            "open_app": self._open_app,
+            "close_app": self._close_app,
+            "play_music": lambda a: self.music.play(str(a.get("query", ""))),
+            "pause_music": lambda _a: self.music.pause(),
+            "resume_music": lambda _a: self.music.resume(),
+            "stop_music": lambda _a: self.music.stop(),
+            "next_music": lambda _a: self.music.next_track(),
+            "previous_music": lambda _a: self.music.previous_track(),
+            "list_music": lambda _a: self.music.list_tracks(),
+            "volume_up": self._volume_up,
+            "volume_down": self._volume_down,
+            "volume_mute": lambda _a: self._volume_mute(),
+            "system_info": lambda _a: self._system_info(),
+            "take_screenshot": lambda _a: self._take_screenshot(),
+            "lock_pc": lambda _a: self._lock_pc(),
+            "shutdown_pc": lambda _a: self._shutdown_pc(),
+            "restart_pc": lambda _a: self._restart_pc(),
+            "cancel_shutdown": lambda _a: self._cancel_shutdown(),
+            "add_note": lambda a: self.notes.add(str(a.get("text", ""))),
+            "list_notes": lambda _a: self.notes.list_notes(),
+            "delete_note": self._delete_note,
+            "open_website": self._open_website,
+            "web_search": self._web_search,
+            "play_youtube": self._play_youtube,
+            "send_email": self._send_email,
+            "read_emails": self._read_emails,
+            "show_help": lambda _a: self._show_help(),
+        }
+        fn = handlers.get(tool)
+        if fn is None:
+            return f"Unknown action: '{tool}'."
+        return fn(args)
+
+    def _set_mode(self, args: Dict[str, Any]) -> str:
+        mode = str(args.get("mode", "auto")).lower()
+        if self.on_set_mode:
+            return self.on_set_mode(mode)
+        return f"Mode set to {mode}."
+
+    def _get_status(self, _args: Dict[str, Any]) -> str:
+        if self.on_get_status:
+            return self.on_get_status()
+        return f"Configured mode: {self.config.agent_mode}."
+
+    def _find_start_menu_shortcut(self, app_name: str) -> Optional[Path]:
+        if not IS_WINDOWS:
+            return None
+        query = app_name.lower().strip()
+        roots = [
+            Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
+        ]
+        for root in roots:
+            if not root.exists():
+                continue
+            for lnk in root.rglob("*.lnk"):
+                if query in lnk.stem.lower():
+                    return lnk
+        return None
+
+    def _open_app(self, args: Dict[str, Any]) -> str:
+        name = str(args.get("name", "")).strip()
+        if not name:
+            return "Tell me which app you want to open."
+        key = name.lower()
+
+        if not IS_WINDOWS:
+            return f"[Preview on non-Windows] Would open app: {name}"
+
+        if key in WINDOWS_APPS:
+            target, label = WINDOWS_APPS[key]
+            try:
+                if target.endswith(":"):
+                    os.startfile(target)  # type: ignore[attr-defined]
+                else:
+                    resolved = shutil.which(target) or target
+                    if resolved == target and target.lower().endswith(".exe"):
+                        os.startfile(target)  # type: ignore[attr-defined]
+                    else:
+                        subprocess.Popen([resolved])
+                return f"Opening {label}."
+            except OSError:
+                pass
+
+        exe = shutil.which(key) or shutil.which(f"{key}.exe")
+        if exe:
+            subprocess.Popen([exe])
+            return f"Opening {name}."
+
+        shortcut = self._find_start_menu_shortcut(key)
+        if shortcut is not None:
+            os.startfile(str(shortcut))  # type: ignore[attr-defined]
+            return f"Opening {shortcut.stem}."
+
+        return f"I couldn't find '{name}' on your PC. Try using its exact Start Menu name."
+
+    def _close_app(self, args: Dict[str, Any]) -> str:
+        name = str(args.get("name", "")).strip()
+        if not name:
+            return "Tell me which app to close."
+        if not IS_WINDOWS:
+            return f"[Preview on non-Windows] Would close app: {name}"
+        proc = PROCESS_ALIASES.get(name.lower(), f"{name}.exe" if not name.lower().endswith(".exe") else name)
+        res = subprocess.run(["taskkill", "/IM", proc, "/F"], capture_output=True, text=True)
+        if res.returncode == 0:
+            return f"Closed {name}."
+        return f"Couldn't close '{name}' (it may not be running)."
+
+    def _volume_up(self, args: Dict[str, Any]) -> str:
+        steps = max(1, min(int(args.get("steps", 5)), 20))
+        if not IS_WINDOWS:
+            return f"[Preview on non-Windows] Would turn volume up ({steps} steps)."
+        _press_vk_windows(VK_VOLUME_UP, times=steps)
+        return "Volume turned up."
+
+    def _volume_down(self, args: Dict[str, Any]) -> str:
+        steps = max(1, min(int(args.get("steps", 5)), 20))
+        if not IS_WINDOWS:
+            return f"[Preview on non-Windows] Would turn volume down ({steps} steps)."
+        _press_vk_windows(VK_VOLUME_DOWN, times=steps)
+        return "Volume turned down."
+
+    def _volume_mute(self) -> str:
+        if not IS_WINDOWS:
+            return "[Preview on non-Windows] Would toggle mute."
+        _press_vk_windows(VK_VOLUME_MUTE, times=1)
+        return "Toggled volume mute."
+
+    def _system_info(self) -> str:
+        if psutil is None:
+            return "Install psutil to check CPU, RAM, and battery stats."
+        cpu = psutil.cpu_percent(interval=0.3)
+        ram = psutil.virtual_memory()
+        disk = psutil.disk_usage(str(Path.home().anchor or "/"))
+        parts = [
+            f"CPU: {cpu:.0f}%",
+            f"RAM: {ram.percent:.0f}% ({ram.used / (1024**3):.1f} / {ram.total / (1024**3):.1f} GB)",
+            f"Disk: {disk.percent:.0f}% used",
+        ]
+        try:
+            batt = psutil.sensors_battery()
+            if batt is not None:
+                state = "charging" if batt.power_plugged else "on battery"
+                parts.append(f"Battery: {batt.percent:.0f}% ({state})")
+        except Exception:
+            pass
+        return " | ".join(parts)
+
+    def _take_screenshot(self) -> str:
+        if ImageGrab is None:
+            return "Install Pillow to take screenshots."
+        out_dir = Path.home() / "Pictures" / "AgentScreenshots"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"screenshot_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        out_path = out_dir / fname
+        img = ImageGrab.grab()
+        img.save(out_path)
+        return f"Screenshot saved to {out_path}"
+
+    def _lock_pc(self) -> str:
+        if not IS_WINDOWS:
+            return "[Preview on non-Windows] Would lock PC."
+        subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"])
+        return "PC locked."
+
+    def _shutdown_pc(self) -> str:
+        if not IS_WINDOWS:
+            return "[Preview on non-Windows] Would schedule shutdown in 10s."
+        subprocess.Popen(["shutdown", "/s", "/t", "10"])
+        return "Shutting down in 10 seconds. Say 'cancel shutdown' to abort."
+
+    def _restart_pc(self) -> str:
+        if not IS_WINDOWS:
+            return "[Preview on non-Windows] Would schedule restart in 10s."
+        subprocess.Popen(["shutdown", "/r", "/t", "10"])
+        return "Restarting in 10 seconds. Say 'cancel shutdown' to abort."
+
+    def _cancel_shutdown(self) -> str:
+        if not IS_WINDOWS:
+            return "[Preview on non-Windows] Would cancel shutdown."
+        res = subprocess.run(["shutdown", "/a"], capture_output=True, text=True)
+        return "Shutdown cancelled." if res.returncode == 0 else "No shutdown was scheduled."
+
+    def _delete_note(self, args: Dict[str, Any]) -> str:
+        try:
+            idx = int(args.get("index", 0))
+        except (TypeError, ValueError):
+            return "Please provide a valid note number."
+        return self.notes.delete(idx)
+
+    def _open_website(self, args: Dict[str, Any]) -> str:
+        url = str(args.get("url", "")).strip()
+        if not url:
+            return "Tell me which website to open."
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        webbrowser.open(url)
+        return f"Opening {url}"
+
+    def _web_search(self, args: Dict[str, Any]) -> str:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return "Tell me what to search for."
+        url = f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}"
+        webbrowser.open(url)
+        return f"Searching Google for '{query}'."
+
+    def _play_youtube(self, args: Dict[str, Any]) -> str:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            webbrowser.open("https://www.youtube.com")
+            return "Opening YouTube."
+        url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}"
+        webbrowser.open(url)
+        return f"Opening YouTube search for '{query}'."
+
+    def _send_email(self, args: Dict[str, Any]) -> str:
+        return self.email.send_email(
+            to=str(args.get("to", "")),
+            subject=str(args.get("subject", "Message from AI Agent")),
+            body=str(args.get("body", "")),
+        )
+
+    def _read_emails(self, args: Dict[str, Any]) -> str:
+        limit = args.get("limit", 5)
+        try:
+            limit_int = int(limit)
+        except (TypeError, ValueError):
+            limit_int = 5
+        return self.email.read_unread(limit=limit_int)
+
+    def _show_help(self) -> str:
+        return (
+            "Here's what I can do:\n"
+            "• Mode: 'go offline' / 'go online' / 'auto mode' / 'status'\n"
+            "• Apps (Offline): 'open chrome', 'open notepad', 'open vscode', 'close notepad'\n"
+            "• Music (Offline): 'play music', 'play <song>', 'pause', 'resume', 'next', 'stop', 'list music'\n"
+            "• System (Offline): 'volume up/down/mute', 'ram/battery', 'screenshot', 'lock pc', 'shutdown', 'restart'\n"
+            "• Notes (Offline): 'note buy milk', 'list notes'\n"
+            "• Web & Email (Online): 'search <query>', 'youtube <song>', 'check emails', "
+            "'send email to user@example.com subject Hello body Hi!'\n"
+            "• Plus ask me any question — Gemini answers online, Ollama answers offline!"
+        )

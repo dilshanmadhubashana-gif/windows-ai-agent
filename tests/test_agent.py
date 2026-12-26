@@ -554,5 +554,54 @@ class TestTelegramBot(unittest.TestCase):
             self.assertIn("voice test", agent.tools.notes.list_notes())
 
 
+class TestOpenFolder(unittest.TestCase):
+    def test_folder_and_drive_routing_english_singlish_sinhala(self):
+        cases = [
+            ("open downloads", "downloads"),
+            ("open desktop", "desktop"),
+            ("open video folder", "video"),
+            ("open folder My Projects", "My Projects"),
+            ("open d drive", "d drive"),
+            ("open d:", "d:"),
+            ("open this pc", "this pc"),
+            ("movies folder eka open karanna", "movies"),
+            ("d drive eka open karanna", "d drive"),
+            ("ඩවුන්ලෝඩ්ස් ඔපන් කරන්න", "ඩවුන්ලෝඩ්ස්"),
+            ("ෆිල්ම් ෆෝල්ඩරේ අරින්න", "ෆිල්ම්"),
+            ("ඩී ඩ්‍රයිව් එක ඔපන් කරන්න", "ඩී drive"),
+        ]
+        for phrase, expected_name in cases:
+            res = route_command(phrase)
+            self.assertIsNotNone(res, msg=f"Failed to route: {phrase}")
+            self.assertEqual(res["tool"], "open_folder", msg=f"Wrong tool for: {phrase}")
+            self.assertEqual(res["args"]["name"], expected_name, msg=f"Wrong arg for: {phrase}")
+
+    def test_open_folder_explicit_path_drive_and_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_dir = root / "Docs" / "College Notes"
+            target_dir.mkdir(parents=True)
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp)
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+
+            # Explicit path
+            msg = agent.tools._open_folder({"name": str(target_dir)}, search_roots=[root])
+            self.assertIn("Opening folder: College Notes", msg)
+            self.assertIn(str(target_dir), msg)
+
+            # Fuzzy subfolder search
+            msg2 = agent.tools._open_folder({"name": "college"}, search_roots=[root])
+            self.assertIn("Opening folder: College Notes", msg2)
+
+            # Drive resolution (English & Sinhala)
+            self.assertEqual(agent.tools._resolve_drive_letter("d drive"), "D")
+            self.assertEqual(agent.tools._resolve_drive_letter("ඩී drive"), "D")
+            self.assertEqual(agent.tools._resolve_drive_letter("C:"), "C")
+
+            # Non-matching folder
+            msg3 = agent.tools._open_folder({"name": "nonexistent_xyz_123"}, search_roots=[root])
+            self.assertIn("Couldn't find a folder", msg3)
+
+
 if __name__ == "__main__":
     unittest.main()

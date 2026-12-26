@@ -148,6 +148,58 @@ def route_command(text: str) -> Optional[CommandIntent]:
         cleaned = re.sub(r"\b(music|song|sindu|sinduwa|sinduwak)\b", "", m.group(1)).strip()
         return _action("play_music", {"query": cleaned})
 
+    # --- Open Folder / Drive (English + Singlish + Sinhala) ---
+    _folder_aliases = (
+        "downloads", "download", "desktop", "documents", "document", "docs",
+        "pictures", "picture", "photos", "photo", "images", "videos", "video",
+        "movies", "films", "music", "songs", "this pc", "my computer",
+        "recycle bin", "trash", "home",
+        "ඩවුන්ලෝඩ්", "ඩවුන්ලෝඩ්ස්", "ඩෙස්ක්ටොප්", "ඩොකියුමන්ට්", "ඩොකියුමන්ට්ස්",
+        "පික්චර්ස්", "ෆොටෝ", "පින්තූර", "වීඩියෝ", "ෆිල්ම්", "මූවීස්", "මියුසික්",
+        "දිස් පීසී", "මයි කම්පියුටර්",
+    )
+    # Explicit drive/path: "open c drive", "open d:", "open C:\Movies"
+    m = re.match(r"^(?:open|launch|show|go to)\s+([a-z]:[\\/].*|[a-z]:|[a-z]\s+drive|local\s+disk\s+[a-z])$", low)
+    if m:
+        return _action("open_folder", {"name": raw.split(None, 1)[1].strip()})
+    # "open folder <name>" / "open the <name> folder" / "open <name> folder"
+    m = re.match(r"^(?:open|show|browse)\s+(?:folder|dir|directory)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m:
+        return _action("open_folder", {"name": m.group(1).strip().strip('"\'')})
+    m = re.match(r"^(?:open|show|browse)\s+(?:the\s+)?(.+?)\s+folder$", raw, flags=re.IGNORECASE)
+    if m:
+        return _action("open_folder", {"name": m.group(1).strip().strip('"\'')})
+    # Direct known folder: "open downloads", "open desktop", "open videos"
+    m = re.match(r"^(?:open|show|browse)\s+(.+)$", low)
+    if m and m.group(1).strip() in _folder_aliases:
+        return _action("open_folder", {"name": m.group(1).strip()})
+    # Singlish: "<name> folder eka open karanna" / "d drive eka open karanna" / "downloads open karanna"
+    m = re.match(r"^(.+?)\s+(?:folder|foldere)(?:\s+eka)?\s+(?:open karanna|arinna|balanna|danna|pennanna)$", low)
+    if m:
+        return _action("open_folder", {"name": m.group(1).strip()})
+    m = re.match(r"^([a-z]\s+drive)(?:\s+eka)?\s+(?:open karanna|arinna|balanna|pennanna)$", low)
+    if m:
+        return _action("open_folder", {"name": m.group(1).strip()})
+    m = re.match(r"^(.+?)\s+(?:open karanna|arinna)$", low)
+    if m and m.group(1).strip() in _folder_aliases:
+        return _action("open_folder", {"name": m.group(1).strip()})
+    # Sinhala: "<name> ෆෝල්ඩර් එක ඔපන් කරන්න" / "ෆෝල්ඩරේ අරින්න" / "ඩවුන්ලෝඩ්ස් ඔපන් කරන්න"
+    m = re.match(
+        r"^(.+?)\s+(?:ෆෝල්ඩර්|ෆෝල්ඩර|ෆෝල්ඩරේ|ෆෝල්ඩරය)(?:\s+එක)?\s+(?:ඔපන් කරන්න|ඕපන් කරන්න|විවෘත කරන්න|අරින්න|පෙන්වන්න|බලන්න)$",
+        low,
+    )
+    if m:
+        return _action("open_folder", {"name": m.group(1).strip()})
+    m = re.match(
+        r"^(.+?)\s+(?:ඩ්‍රයිව්)(?:\s+එක)?\s+(?:ඔපන් කරන්න|ඕපන් කරන්න|විවෘත කරන්න|අරින්න|පෙන්වන්න|බලන්න)$",
+        low,
+    )
+    if m:
+        return _action("open_folder", {"name": f"{m.group(1).strip()} drive"})
+    m = re.match(r"^(.+?)\s+(?:ඔපන් කරන්න|ඕපන් කරන්න|විවෘත කරන්න|අරින්න)$", low)
+    if m and m.group(1).strip() in _folder_aliases:
+        return _action("open_folder", {"name": m.group(1).strip()})
+
     # --- Sinhala App Open ---
     m = re.match(r"^(.+?)\s+(?:ඔපන් කරන්න|ඕපන් කරන්න|විවෘත කරන්න|අරින්න)$", low)
     if m:

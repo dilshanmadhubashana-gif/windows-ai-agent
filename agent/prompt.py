@@ -26,6 +26,7 @@ Available tools (and exact args):
 - get_time: {}
 - get_date: {}
 - open_app: {"name": "<app name, e.g. chrome, notepad, vscode, calculator, explorer, spotify, vlc>"}
+- open_folder: {"name": "<folder name, alias like downloads/desktop/documents/pictures/videos/music/movies/this pc, drive like D:, or full path>"}
 - close_app: {"name": "<app name>"}   [requires user confirmation]
 - play_music: {"query": "<song name or empty string for any local song>"}
 - pause_music: {}

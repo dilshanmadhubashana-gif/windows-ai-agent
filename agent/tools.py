@@ -337,6 +337,7 @@ class ToolExecutor:
             "get_time": lambda _a: f"It's {datetime.datetime.now().strftime('%I:%M %p')}.",
             "get_date": lambda _a: f"Today is {datetime.datetime.now().strftime('%A, %B %d, %Y')}.",
             "open_app": self._open_app,
+            "open_folder": self._open_folder,
             "close_app": self._close_app,
             "play_music": lambda a: self.music.play(str(a.get("query", ""))),
             "pause_music": lambda _a: self.music.pause(),
@@ -434,6 +435,182 @@ class ToolExecutor:
             return f"Opening {shortcut.stem}."
 
         return f"I couldn't find '{name}' on your PC. Try using its exact Start Menu name."
+
+    def _resolve_drive_letter(self, query: str) -> Optional[str]:
+        import re as _re
+
+        q = query.strip().lower().rstrip("\\/")
+        si_map = {"සී": "c", "ඩී": "d", "ඊ": "e", "එෆ්": "f", "ජී": "g"}
+        m = _re.match(r"^(?:local\s+disk\s+)?([a-z])\s*:?$", q)
+        if m:
+            return m.group(1).upper()
+        m = _re.match(r"^(?:local\s+disk\s+)?([a-z]|සී|ඩී|ඊ|එෆ්|ජී)\s+drive$", q)
+        if m:
+            tok = m.group(1)
+            return si_map.get(tok, tok).upper()
+        return None
+
+    def _find_folder_on_pc(self, query: str, search_roots: Optional[List[Path]] = None) -> Optional[Path]:
+        q_low = query.strip().lower()
+        if not q_low:
+            return None
+        skip = {
+            "$recycle.bin", "system volume information", "windows", "program files",
+            "program files (x86)", "programdata", "appdata", "node_modules",
+            ".venv", "venv", ".git", "__pycache__", "recovery", "perflogs",
+        }
+        roots_with_depth: List[Tuple[Path, int]] = []
+        if search_roots is not None:
+            roots_with_depth = [(r, 4) for r in search_roots if r.exists()]
+        else:
+            home = Path.home()
+            for sub in ("Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music"):
+                p = home / sub
+                if p.exists():
+                    roots_with_depth.append((p, 4))
+            if self.config.movies_dir:
+                mp = Path(self.config.movies_dir).expanduser()
+                if mp.exists():
+                    roots_with_depth.append((mp, 3))
+            if IS_WINDOWS:
+                for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+                    drv = Path(f"{letter}:\\")
+                    if drv.exists():
+                        roots_with_depth.append((drv, 2 if letter == "C" else 3))
+
+        best_match: Optional[Path] = None
+        best_score = 0
+        seen: Set[str] = set()
+
+        def _walk(folder: Path, depth_left: int) -> None:
+            nonlocal best_match, best_score
+            if depth_left <= 0:
+                return
+            try:
+                entries = list(os.scandir(folder))
+            except (OSError, PermissionError):
+                return
+            for entry in entries:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                name_low = entry.name.lower()
+                if name_low in skip or name_low.startswith("."):
+                    continue
+                full_key = os.path.normcase(entry.path)
+                if full_key in seen:
+                    continue
+                seen.add(full_key)
+                if name_low == q_low:
+                    best_match = Path(entry.path)
+                    best_score = 100
+                    return
+                if q_low in name_low:
+                    score = 70 - min(20, len(name_low) - len(q_low))
+                    if score > best_score:
+                        best_score = score
+                        best_match = Path(entry.path)
+                if best_score < 100 and depth_left > 1:
+                    _walk(Path(entry.path), depth_left - 1)
+                    if best_score == 100:
+                        return
+
+        for root, max_depth in roots_with_depth:
+            _walk(root, max_depth)
+            if best_score == 100:
+                break
+        return best_match
+
+    def _open_folder(self, args: Dict[str, Any], search_roots: Optional[List[Path]] = None) -> str:
+        name = str(args.get("name", "")).strip().strip('"\'')
+        if not name:
+            return "Tell me which folder you want to open."
+        key = name.lower()
+
+        shell_targets = {
+            "this pc": ("shell:MyComputerFolder", "This PC"),
+            "my computer": ("shell:MyComputerFolder", "This PC"),
+            "computer": ("shell:MyComputerFolder", "This PC"),
+            "දිස් පීසී": ("shell:MyComputerFolder", "This PC"),
+            "මයි කම්පියුටර්": ("shell:MyComputerFolder", "This PC"),
+            "recycle bin": ("shell:RecycleBinFolder", "Recycle Bin"),
+            "trash": ("shell:RecycleBinFolder", "Recycle Bin"),
+        }
+        if key in shell_targets:
+            shell_uri, label = shell_targets[key]
+            if not IS_WINDOWS:
+                return f"[Preview on non-Windows] Would open folder: {label}"
+            subprocess.Popen(["explorer.exe", shell_uri])
+            return f"Opening {label}."
+
+        target: Optional[Path] = None
+        drive = self._resolve_drive_letter(name)
+        if drive:
+            cand = Path(f"{drive}:\\")
+            if cand.exists() or not IS_WINDOWS:
+                if not IS_WINDOWS:
+                    return f"[Preview on non-Windows] Would open drive: {drive}:\\"
+                target = cand
+        else:
+            home = Path.home()
+            music_path = Path(self.config.music_dir).expanduser() if self.config.music_dir else (home / "Music")
+            movies_default = home / "Downloads" / "Video"
+            if self.config.movies_dir and Path(self.config.movies_dir).expanduser().exists():
+                movies_path = Path(self.config.movies_dir).expanduser()
+            elif movies_default.exists():
+                movies_path = movies_default
+            else:
+                movies_path = home / "Videos"
+
+            aliases: Dict[str, Path] = {
+                "downloads": home / "Downloads",
+                "download": home / "Downloads",
+                "ඩවුන්ලෝඩ්": home / "Downloads",
+                "ඩවුන්ලෝඩ්ස්": home / "Downloads",
+                "desktop": home / "Desktop",
+                "ඩෙස්ක්ටොප්": home / "Desktop",
+                "documents": home / "Documents",
+                "document": home / "Documents",
+                "docs": home / "Documents",
+                "ඩොකියුමන්ට්": home / "Documents",
+                "ඩොකියුමන්ට්ස්": home / "Documents",
+                "pictures": home / "Pictures",
+                "picture": home / "Pictures",
+                "photos": home / "Pictures",
+                "photo": home / "Pictures",
+                "images": home / "Pictures",
+                "පික්චර්ස්": home / "Pictures",
+                "ෆොටෝ": home / "Pictures",
+                "පින්තූර": home / "Pictures",
+                "videos": home / "Videos",
+                "video": home / "Videos",
+                "වීඩියෝ": home / "Videos",
+                "movies": movies_path,
+                "films": movies_path,
+                "ෆිල්ම්": movies_path,
+                "මූවීස්": movies_path,
+                "music": music_path,
+                "songs": music_path,
+                "මියුසික්": music_path,
+                "සින්දු": music_path,
+                "home": home,
+            }
+
+            explicit = Path(name).expanduser()
+            if explicit.is_absolute() and explicit.exists() and explicit.is_dir():
+                target = explicit
+            elif key in aliases and aliases[key].exists():
+                target = aliases[key]
+            elif key in aliases and not IS_WINDOWS:
+                return f"[Preview on non-Windows] Would open folder: {aliases[key]}"
+            else:
+                target = self._find_folder_on_pc(name, search_roots=search_roots)
+
+        if target is None:
+            return f"Couldn't find a folder matching '{name}' on your PC."
+        if not IS_WINDOWS:
+            return f"Opening folder: {target.name or str(target)}\nPath: {target}"
+        os.startfile(str(target))  # type: ignore[attr-defined]
+        return f"Opening folder: {target.name or str(target)}\nPath: {target}"
 
     def _close_app(self, args: Dict[str, Any]) -> str:
         name = str(args.get("name", "")).strip()
@@ -610,6 +787,7 @@ class ToolExecutor:
             "Here's what I can do:\n"
             "• Mode: 'go offline' / 'go online' / 'auto mode' / 'status'\n"
             "• Apps (Offline): 'open chrome', 'open notepad', 'open vscode', 'close notepad'\n"
+            "• Folders / Drives (Offline): 'open downloads', 'open desktop', 'open d drive', 'open folder <name>', 'ඩවුන්ලෝඩ්ස් ඔපන් කරන්න'\n"
             "• Music (Offline): 'play music', 'play <song>', 'pause', 'resume', 'next', 'stop', 'list music'\n"
             "• Movies / KMPlayer (Offline): 'play movie <name>', '<name> film eka danna', '<name> ෆිල්ම් එක දාන්න', 'list movies'\n"
             "• System (Offline): 'volume up/down/mute', 'ram/battery', 'screenshot', 'lock pc', 'shutdown', 'restart'\n"

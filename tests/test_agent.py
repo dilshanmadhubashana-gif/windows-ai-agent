@@ -603,5 +603,93 @@ class TestOpenFolder(unittest.TestCase):
             self.assertIn("Couldn't find a folder", msg3)
 
 
+class TestCloseFolderAndApp(unittest.TestCase):
+    def test_close_folder_and_app_routing(self):
+        folder_cases = [
+            ("close downloads", "downloads"),
+            ("close video folder", "video"),
+            ("close folder Projects", "Projects"),
+            ("close d drive", "d drive"),
+            ("close all folders", ""),
+            ("close file explorer", ""),
+            ("downloads folder eka wahanna", "downloads"),
+            ("movies folder eka close karanna", "movies"),
+            ("d drive eka wahanna", "d drive"),
+            ("ඩවුන්ලෝඩ්ස් වහන්න", "ඩවුන්ලෝඩ්ස්"),
+            ("ෆිල්ම් ෆෝල්ඩරේ ක්ලෝස් කරන්න", "ෆිල්ම්"),
+            ("ඩී ඩ්‍රයිව් එක වහන්න", "ඩී drive"),
+            ("ෆෝල්ඩර් වහන්න", ""),
+        ]
+        for phrase, expected in folder_cases:
+            res = route_command(phrase)
+            self.assertIsNotNone(res, msg=f"Failed to route: {phrase}")
+            self.assertEqual(res["tool"], "close_folder", msg=f"Wrong tool for: {phrase}")
+            self.assertEqual(res["args"]["name"], expected, msg=f"Wrong arg for: {phrase}")
+
+        app_cases = [
+            ("close chrome", "chrome"),
+            ("chrome close karanna", "chrome"),
+            ("kmplayer wahanna", "kmplayer"),
+            ("ක්‍රෝම් ක්ලෝස් කරන්න", "chrome"),
+            ("නෝට්පෑඩ් වහන්න", "notepad"),
+            ("කේඑම් ප්ලේයර් වහන්න", "kmplayer"),
+        ]
+        for phrase, expected in app_cases:
+            res = route_command(phrase)
+            self.assertIsNotNone(res, msg=f"Failed to route: {phrase}")
+            self.assertEqual(res["tool"], "close_app", msg=f"Wrong tool for: {phrase}")
+            self.assertEqual(res["args"]["name"], expected, msg=f"Wrong arg for: {phrase}")
+
+    def test_close_app_explorer_redirects_to_close_folder_never_taskkills_explorer(self):
+        import agent.tools as tools_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp)
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            mock_res = MagicMock(returncode=0, stdout="2\n", stderr="")
+            with patch.object(tools_mod, "IS_WINDOWS", True), patch.object(
+                tools_mod.subprocess, "run", return_value=mock_res
+            ) as mock_run:
+                msg = agent.tools._close_app({"name": "explorer"})
+                self.assertIn("Closed 2 open folder window(s).", msg)
+                cmd = mock_run.call_args[0][0]
+                self.assertEqual(cmd[0], "powershell")
+                self.assertNotIn("taskkill", cmd)
+
+    def test_close_folder_passes_query_via_env_var(self):
+        import agent.tools as tools_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp)
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            mock_res = MagicMock(returncode=0, stdout="1\n", stderr="")
+            with patch.object(tools_mod, "IS_WINDOWS", True), patch.object(
+                tools_mod.subprocess, "run", return_value=mock_res
+            ) as mock_run:
+                msg = agent.tools._close_folder({"name": "ඩවුන්ලෝඩ්ස්"})
+                self.assertIn("Closed 1 folder window(s)", msg)
+                passed_env = mock_run.call_args.kwargs["env"]
+                self.assertEqual(passed_env["AGENT_CLOSE_FOLDER_QUERY"], "Downloads")
+
+    def test_close_app_kmplayer_tries_both_exe_names(self):
+        import agent.tools as tools_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp)
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            side_effects = [
+                MagicMock(returncode=128, stdout="", stderr="not found"),
+                MagicMock(returncode=0, stdout="SUCCESS", stderr=""),
+            ]
+            with patch.object(tools_mod, "IS_WINDOWS", True), patch.object(
+                tools_mod.subprocess, "run", side_effect=side_effects
+            ) as mock_run:
+                msg = agent.tools._close_app({"name": "kmplayer"})
+                self.assertEqual(msg, "Closed kmplayer.")
+                self.assertEqual(mock_run.call_count, 2)
+                self.assertEqual(mock_run.call_args_list[0][0][0], ["taskkill", "/IM", "KMPlayer64.exe", "/F"])
+                self.assertEqual(mock_run.call_args_list[1][0][0], ["taskkill", "/IM", "KMPlayer.exe", "/F"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,7 @@ Available tools (and exact args):
 - open_app: {"name": "<app name, e.g. chrome, notepad, vscode, calculator, explorer, spotify, vlc>"}
 - open_folder: {"name": "<folder name, alias like downloads/desktop/documents/pictures/videos/music/movies/this pc, drive like D:, or full path>"}
 - close_app: {"name": "<app name>"}   [requires user confirmation]
+- close_folder: {"name": "<folder name, alias like downloads/desktop/documents/pictures/videos/music/movies, drive like D:, or empty/all to close all open folder windows>"}
 - play_music: {"query": "<song name or empty string for any local song>"}
 - pause_music: {}
 - resume_music: {}

@@ -339,6 +339,7 @@ class ToolExecutor:
             "open_app": self._open_app,
             "open_folder": self._open_folder,
             "close_app": self._close_app,
+            "close_folder": self._close_folder,
             "play_music": lambda a: self.music.play(str(a.get("query", ""))),
             "pause_music": lambda _a: self.music.pause(),
             "resume_music": lambda _a: self.music.resume(),
@@ -612,15 +613,148 @@ class ToolExecutor:
         os.startfile(str(target))  # type: ignore[attr-defined]
         return f"Opening folder: {target.name or str(target)}\nPath: {target}"
 
+    def _close_folder(self, args: Dict[str, Any]) -> str:
+        """Safely close File Explorer folder window(s) via Shell.Application COM (never kills taskbar)."""
+        name = str(args.get("name", "")).strip().strip('"\'')
+        key = name.lower()
+        close_all = key in {"", "all", "all folders", "folders", "explorer", "file explorer", "files"}
+
+        # Resolve aliases / drive letters so e.g. "ඩවුන්ලෝඩ්ස්" -> "Downloads", "d drive" -> "D:\\"
+        query_pattern = ""
+        if not close_all:
+            drive = self._resolve_drive_letter(name)
+            if drive:
+                query_pattern = f"{drive}:\\"
+            else:
+                alias_match = {
+                    "downloads": "Downloads",
+                    "download": "Downloads",
+                    "ඩවුන්ලෝඩ්": "Downloads",
+                    "ඩවුන්ලෝඩ්ස්": "Downloads",
+                    "desktop": "Desktop",
+                    "ඩෙස්ක්ටොප්": "Desktop",
+                    "documents": "Documents",
+                    "document": "Documents",
+                    "docs": "Documents",
+                    "ඩොකියුමන්ට්": "Documents",
+                    "ඩොකියුමන්ට්ස්": "Documents",
+                    "pictures": "Pictures",
+                    "picture": "Pictures",
+                    "photos": "Pictures",
+                    "photo": "Pictures",
+                    "images": "Pictures",
+                    "පික්චර්ස්": "Pictures",
+                    "ෆොටෝ": "Pictures",
+                    "පින්තූර": "Pictures",
+                    "videos": "Videos",
+                    "video": "Videos",
+                    "වීඩියෝ": "Videos",
+                    "movies": "Video",
+                    "films": "Video",
+                    "ෆිල්ම්": "Video",
+                    "මූවීස්": "Video",
+                    "music": "Music",
+                    "songs": "Music",
+                    "මියුසික්": "Music",
+                    "සින්දු": "Music",
+                    "this pc": "This PC",
+                    "my computer": "This PC",
+                    "දිස් පීසී": "This PC",
+                    "මයි කම්පියුටර්": "This PC",
+                    "recycle bin": "Recycle Bin",
+                    "trash": "Recycle Bin",
+                }
+                query_pattern = alias_match.get(key, name)
+                if key in {"movies", "films", "ෆිල්ම්", "මූවීස්"} and self.config.movies_dir:
+                    query_pattern = Path(self.config.movies_dir).name or query_pattern
+
+        if not IS_WINDOWS:
+            return (
+                "[Preview on non-Windows] Would close all open folder windows."
+                if close_all
+                else f"[Preview on non-Windows] Would close folder window matching '{query_pattern}'."
+            )
+
+        ps_script = (
+            "$s = New-Object -ComObject Shell.Application; "
+            "$q = $env:AGENT_CLOSE_FOLDER_QUERY; "
+            "$closed = 0; "
+            "foreach ($w in @($s.Windows())) { "
+            "  try { "
+            "    if ($w.FullName -match 'explorer\\.exe$') { "
+            "      $p = ''; $n = ''; "
+            "      try { $p = [string]$w.Document.Folder.Self.Path } catch {} "
+            "      try { $n = [string]$w.LocationName } catch {} "
+            "      if ([string]::IsNullOrEmpty($q) -or $p -like ('*' + $q + '*') -or $n -like ('*' + $q + '*')) { "
+            "        $w.Quit(); $closed++ "
+            "      } "
+            "    } "
+            "  } catch {} "
+            "} "
+            "Write-Output $closed"
+        )
+        env = os.environ.copy()
+        env["AGENT_CLOSE_FOLDER_QUERY"] = "" if close_all else query_pattern
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        if res.returncode != 0:
+            return f"Couldn't close folder window: {(res.stderr or '').strip() or 'PowerShell error'}"
+        try:
+            count = int((res.stdout or "0").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            count = 0
+        if count <= 0:
+            return (
+                "No open folder windows were found."
+                if close_all
+                else f"No open folder window matched '{name}'."
+            )
+        if close_all:
+            return f"Closed {count} open folder window(s)."
+        return f"Closed {count} folder window(s) matching '{name}'."
+
     def _close_app(self, args: Dict[str, Any]) -> str:
         name = str(args.get("name", "")).strip()
         if not name:
             return "Tell me which app to close."
+        low = name.lower()
+        # Never kill explorer.exe (desktop/taskbar); safely close open folder windows instead.
+        if low in {"explorer", "file explorer", "files", "explorer.exe"}:
+            return self._close_folder({"name": ""})
         if not IS_WINDOWS:
             return f"[Preview on non-Windows] Would close app: {name}"
-        proc = PROCESS_ALIASES.get(name.lower(), f"{name}.exe" if not name.lower().endswith(".exe") else name)
-        res = subprocess.run(["taskkill", "/IM", proc, "/F"], capture_output=True, text=True)
-        if res.returncode == 0:
+
+        multi_aliases: Dict[str, List[str]] = {
+            "kmplayer": ["KMPlayer64.exe", "KMPlayer.exe"],
+            "km player": ["KMPlayer64.exe", "KMPlayer.exe"],
+            "whatsapp": ["WhatsApp.exe", "WhatsApp.Root.exe"],
+            "cmd": ["cmd.exe"],
+            "command prompt": ["cmd.exe"],
+            "terminal": ["WindowsTerminal.exe"],
+            "powershell": ["powershell.exe", "pwsh.exe"],
+            "task manager": ["Taskmgr.exe"],
+            "snipping tool": ["SnippingTool.exe", "ScreenClippingHost.exe"],
+            "powerpoint": ["POWERPNT.EXE"],
+            "calculator": ["CalculatorApp.exe", "calc.exe"],
+            "calc": ["CalculatorApp.exe", "calc.exe"],
+        }
+        if low in multi_aliases:
+            candidates = multi_aliases[low]
+        elif low in PROCESS_ALIASES:
+            candidates = [PROCESS_ALIASES[low]]
+        else:
+            candidates = [f"{name}.exe" if not low.endswith(".exe") else name]
+
+        closed_any = False
+        for proc in candidates:
+            res = subprocess.run(["taskkill", "/IM", proc, "/F"], capture_output=True, text=True)
+            if res.returncode == 0:
+                closed_any = True
+        if closed_any:
             return f"Closed {name}."
         return f"Couldn't close '{name}' (it may not be running)."
 

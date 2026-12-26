@@ -37,6 +37,12 @@ SINHALA_APPS: Dict[str, str] = {
     "වට්ස්ඇප්": "whatsapp",
     "කේඑම් ප්ලේයර්": "kmplayer",
     "කේඑම්ප්ලේයර්": "kmplayer",
+    "ටෙලිග්‍රෑම්": "telegram",
+    "වීඑල්සී": "vlc",
+    "වර්ඩ්": "word",
+    "එක්සෙල්": "excel",
+    "පවර්පොයින්ට්": "powerpoint",
+    "ඩිස්කෝඩ්": "discord",
 }
 
 
@@ -230,6 +236,66 @@ def route_command(text: str) -> Optional[CommandIntent]:
         app_raw = m.group(1).strip()
         return _action("open_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
 
+    # --- Close Folder / Drive / App (English + Singlish + Sinhala) ---
+    if low in {
+        "close all folders", "close folders", "close folder", "close explorer",
+        "close file explorer", "close files",
+        "folders tika wahanna", "folders wahanna", "folder eka wahanna",
+        "folder eka close karanna", "folders close karanna",
+        "ෆෝල්ඩර් වහන්න", "ෆෝල්ඩරේ වහන්න", "ෆෝල්ඩර් ඔක්කොම වහන්න",
+        "ෆෝල්ඩර් ක්ලෝස් කරන්න", "ෆෝල්ඩරේ ක්ලෝස් කරන්න", "ෆයිල් වහන්න",
+    }:
+        return _action("close_folder", {"name": ""})
+    m = re.match(r"^(?:close|exit|quit)\s+(?:folder|dir|directory)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m:
+        return _action("close_folder", {"name": m.group(1).strip().strip('"\'')})
+    m = re.match(r"^(?:close|exit|quit)\s+(?:the\s+)?(.+?)\s+folder$", raw, flags=re.IGNORECASE)
+    if m:
+        return _action("close_folder", {"name": m.group(1).strip().strip('"\'')})
+    m = re.match(r"^(?:close|exit|quit)\s+([a-z]:[\\/].*|[a-z]:|[a-z]\s+drive|local\s+disk\s+[a-z])$", low)
+    if m:
+        return _action("close_folder", {"name": raw.split(None, 1)[1].strip()})
+    m = re.match(r"^(?:close|exit|quit)\s+(.+)$", low)
+    if m and m.group(1).strip() in _folder_aliases:
+        return _action("close_folder", {"name": m.group(1).strip()})
+    # Singlish close folder/drive
+    m = re.match(r"^(.+?)\s+(?:folder|foldere)(?:\s+eka)?\s+(?:close karanna|wahanna|off karanna)$", low)
+    if m:
+        return _action("close_folder", {"name": m.group(1).strip()})
+    m = re.match(r"^([a-z]\s+drive)(?:\s+eka)?\s+(?:close karanna|wahanna|off karanna)$", low)
+    if m:
+        return _action("close_folder", {"name": m.group(1).strip()})
+    m = re.match(r"^(.+?)\s+(?:close karanna|wahanna|off karanna)$", low)
+    if m and m.group(1).strip() in _folder_aliases:
+        return _action("close_folder", {"name": m.group(1).strip()})
+    # Sinhala close folder/drive
+    m = re.match(
+        r"^(.+?)\s+(?:ෆෝල්ඩර්|ෆෝල්ඩර|ෆෝල්ඩරේ|ෆෝල්ඩරය)(?:\s+එක)?\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$",
+        low,
+    )
+    if m:
+        return _action("close_folder", {"name": m.group(1).strip()})
+    m = re.match(
+        r"^(.+?)\s+(?:ඩ්‍රයිව්)(?:\s+එක)?\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$",
+        low,
+    )
+    if m:
+        return _action("close_folder", {"name": f"{m.group(1).strip()} drive"})
+    m = re.match(r"^(.+?)\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$", low)
+    if m and m.group(1).strip() in _folder_aliases:
+        return _action("close_folder", {"name": m.group(1).strip()})
+
+    # Close App (Sinhala / Singlish / English)
+    m = re.match(r"^(.+?)\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$", low)
+    if m:
+        app_raw = m.group(1).strip()
+        if app_raw not in {"මේක", "වින්ඩෝ", "වින්ඩෝව"}:
+            return _action("close_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
+    m = re.match(r"^(.+?)\s+(?:close karanna|wahanna|off karanna)$", low)
+    if m:
+        app_raw = m.group(1).strip()
+        if app_raw not in {"pc", "computer", "agent", "this", "window", "music", "song", "sinduwa"}:
+            return _action("close_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
     m = re.match(r"^(?:close|kill|quit|exit app)\s+(.+)$", low)
     if m:
         app_name = m.group(1).strip()

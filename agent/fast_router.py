@@ -111,14 +111,62 @@ def route_command(text: str) -> Optional[CommandIntent]:
     if m:
         return _action("play_movie", {"query": m.group(1).strip()})
 
-    # --- Music Controls ---
-    if re.search(r"^(pause|pause music|pause song|music pause)$", low) or low in {"නවත්තන්න", "සින්දුව නවත්තන්න"}:
+    # --- Media / Movie Seek & Playback Controls ---
+    m = re.match(
+        r"^(?:seek\s+forward|fast\s+forward|skip\s+forward|forward|skip\s+ahead|skip|\+)(?:\s+(\d+)\s*(?:s|sec|secs|second|seconds)?)?$",
+        low,
+    )
+    if m and (m.group(1) or low in {"seek forward", "fast forward", "skip forward", "forward", "skip ahead"}):
+        secs = int(m.group(1)) if m.group(1) else 10
+        return _action("seek_forward", {"seconds": secs})
+    m = re.match(r"^(\d+)\s*(?:s|sec|secs|second|seconds)\s+(?:forward|ahead|skip)$", low)
+    if m:
+        return _action("seek_forward", {"seconds": int(m.group(1))})
+    m = re.match(
+        r"^(?:seek\s+back(?:ward)?|skip\s+back(?:ward)?|rewind|back(?:ward)?|-)(?:\s+(\d+)\s*(?:s|sec|secs|second|seconds)?)?$",
+        low,
+    )
+    if m and (m.group(1) or low in {"seek back", "seek backward", "skip back", "skip backward", "rewind", "back", "backward"}):
+        secs = int(m.group(1)) if m.group(1) else 10
+        return _action("seek_backward", {"seconds": secs})
+    m = re.match(r"^(\d+)\s*(?:s|sec|secs|second|seconds)\s+(?:back|backward|rewind)$", low)
+    if m:
+        return _action("seek_backward", {"seconds": int(m.group(1))})
+    # Singlish seek forward/back
+    m = re.match(r"^(?:(\d+)\s*(?:s|sec|secs|seconds?)?\s*)?(?:issarahata|idiriyata)\s*(?:ganna|yanna|danna)?$", low)
+    if m:
+        return _action("seek_forward", {"seconds": int(m.group(1)) if m.group(1) else 10})
+    if re.search(r"^(?:forward karanna|skip karanna)$", low):
+        return _action("seek_forward", {"seconds": 10})
+    m = re.match(r"^(?:(\d+)\s*(?:s|sec|secs|seconds?)?\s*)?(?:passata|aapassata|apassata)\s*(?:ganna|yanna|danna)?$", low)
+    if m:
+        return _action("seek_backward", {"seconds": int(m.group(1)) if m.group(1) else 10})
+    if re.search(r"^(?:rewind karanna)$", low):
+        return _action("seek_backward", {"seconds": 10})
+    # Sinhala seek forward/back
+    m = re.match(r"^(?:තත්පර\s*(\d+)(?:ක්|ක)?\s*)?(?:ඉස්සරහට|ඉදිරියට)(?:\s*(?:ගන්න|යන්න|දාන්න))?$", low)
+    if m:
+        return _action("seek_forward", {"seconds": int(m.group(1)) if m.group(1) else 10})
+    if low in {"ෆෝවර්ඩ්", "ෆෝවර්ඩ් කරන්න"}:
+        return _action("seek_forward", {"seconds": 10})
+    m = re.match(r"^(?:තත්පර\s*(\d+)(?:ක්|ක)?\s*)?(?:පස්සට|ආපස්සට)(?:\s*(?:ගන්න|යන්න|දාන්න))?$", low)
+    if m:
+        return _action("seek_backward", {"seconds": int(m.group(1)) if m.group(1) else 10})
+    if low in {"රිවයින්ඩ්", "රිවයින්ඩ් කරන්න"}:
+        return _action("seek_backward", {"seconds": 10})
+
+    # --- Music / Video Play & Pause Controls ---
+    if re.search(r"^(pause|pause music|pause song|pause video|pause movie|pause film|music pause)$", low) or low in {
+        "නවත්තන්න", "සින්දුව නවත්තන්න", "පෝස්", "පෝස් කරන්න", "ෆිල්ම් එක නවත්තන්න", "වීඩියෝ එක නවත්තන්න",
+    }:
         return _action("pause_music", {})
-    if re.search(r"^(resume|resume music|unpause|continue music|play again)$", low) or low in {"ආයෙත් දාන්න", "දිගටම දාන්න"}:
+    if re.search(r"^(play|resume|resume music|resume video|resume movie|resume film|unpause|continue music|play again)$", low) or low in {
+        "ආයෙත් දාන්න", "දිගටම දාන්න", "ප්ලේ", "ප්ලේ කරන්න", "ෆිල්ම් එක දිගටම දාන්න",
+    }:
         return _action("resume_music", {})
     if re.search(r"^(stop music|stop song|stop playing|music stop)$", low) or low in {"සින්දු නවත්තන්න", "මියුසික් නවත්තන්න", "සින්දුව ඕෆ් කරන්න"}:
         return _action("stop_music", {})
-    if re.search(r"^(next|next song|next track|skip|skip song|ilaga sinduwa)$", low) or low in {"ඊළඟ සින්දුව", "ඊලග සින්දුව", "ඊළඟ"}:
+    if re.search(r"^(next|next song|next track|skip song|ilaga sinduwa)$", low) or low in {"ඊළඟ සින්දුව", "ඊලග සින්දුව", "ඊළඟ"}:
         return _action("next_music", {})
     if re.search(r"^(prev|previous|previous song|previous track|kalin sinduwa)$", low) or low in {"කලින් සින්දුව", "කලින්"}:
         return _action("previous_music", {})

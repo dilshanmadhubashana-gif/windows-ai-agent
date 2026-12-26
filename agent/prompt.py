@@ -38,6 +38,8 @@ Available tools (and exact args):
 - list_music: {}
 - play_movie: {"query": "<movie/film name to search anywhere on the PC and play in KMPlayer>"}
 - list_movies: {"query": "<optional movie/film name filter, or empty string>"}
+- seek_forward: {"seconds": 10}
+- seek_backward: {"seconds": 10}
 - volume_up: {"steps": 5}
 - volume_down: {"steps": 5}
 - volume_mute: {}

@@ -113,19 +113,119 @@ PROCESS_ALIASES: Dict[str, str] = {
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg", ".flac", ".m4a"}
 
+VK_SPACE = 0x20
+VK_LEFT = 0x25
+VK_RIGHT = 0x27
 VK_VOLUME_MUTE = 0xAD
 VK_VOLUME_DOWN = 0xAE
 VK_VOLUME_UP = 0xAF
 
+VIDEO_PLAYER_EXES: Tuple[str, ...] = (
+    "kmplayer64.exe",
+    "kmplayer.exe",
+    "potplayermini64.exe",
+    "potplayermini.exe",
+    "vlc.exe",
+    "wmplayer.exe",
+)
+VIDEO_PLAYER_TITLES: Tuple[str, ...] = (
+    "kmplayer",
+    "potplayer",
+    "vlc media player",
+    "windows media player",
+)
 
-def _press_vk_windows(vk_code: int, times: int = 1) -> None:
+
+def _press_vk_windows(vk_code: int, times: int = 1, gap_sec: float = 0.0) -> None:
     if not IS_WINDOWS:
-        raise RuntimeError("Volume control is available on Windows.")
+        raise RuntimeError("Keyboard control is available on Windows.")
+    import time as _time
+
     user32 = ctypes.windll.user32
     KEYEVENTF_KEYUP = 0x0002
-    for _ in range(max(1, times)):
+    count = max(1, times)
+    for i in range(count):
         user32.keybd_event(vk_code, 0, 0, 0)
         user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+        if gap_sec > 0 and i < count - 1:
+            _time.sleep(gap_sec)
+
+
+def _focus_video_player_window() -> Optional[str]:
+    """Find and focus an open video player window (KMPlayer/VLC/PotPlayer/WMP). Returns label if focused."""
+    if not IS_WINDOWS:
+        return None
+    import time as _time
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found: List[Tuple[int, int, str]] = []  # (priority, hwnd, label)
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _proc_name(hwnd: int) -> str:
+        if psutil is None:
+            return ""
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        try:
+            return (psutil.Process(pid.value).name() or "").lower()
+        except Exception:
+            return ""
+
+    def _enum_cb(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = (buf.value or "").strip()
+        if not title:
+            return True
+        t_low = title.lower()
+        p_low = _proc_name(hwnd)
+        if p_low in VIDEO_PLAYER_EXES:
+            label = "KMPlayer" if "kmplayer" in p_low else p_low.replace(".exe", "")
+            found.append((0, int(hwnd), label))
+            return True
+        for kw in VIDEO_PLAYER_TITLES:
+            if kw in t_low:
+                label = "KMPlayer" if "kmplayer" in kw else kw.title()
+                found.append((1, int(hwnd), label))
+                break
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
+    if not found:
+        return None
+
+    found.sort(key=lambda item: item[0])
+    _, hwnd, label = found[0]
+
+    # Restore if minimized (SW_RESTORE = 9)
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+
+    fg_hwnd = user32.GetForegroundWindow()
+    cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+    fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+    attached = False
+    try:
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    finally:
+        if attached:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+    _time.sleep(0.08)
+    return label
 
 
 class MusicPlayer:
@@ -341,8 +441,8 @@ class ToolExecutor:
             "close_app": self._close_app,
             "close_folder": self._close_folder,
             "play_music": lambda a: self.music.play(str(a.get("query", ""))),
-            "pause_music": lambda _a: self.music.pause(),
-            "resume_music": lambda _a: self.music.resume(),
+            "pause_music": lambda _a: self._pause_media(),
+            "resume_music": lambda _a: self._resume_media(),
             "stop_music": lambda _a: self.music.stop(),
             "next_music": lambda _a: self.music.next_track(),
             "previous_music": lambda _a: self.music.previous_track(),
@@ -350,6 +450,8 @@ class ToolExecutor:
             "play_movie": lambda a: self._play_movie(a),
             "play_media": lambda a: self._play_media(a),
             "list_movies": lambda a: self._list_movies(a),
+            "seek_forward": self._seek_forward,
+            "seek_backward": self._seek_backward,
             "volume_up": self._volume_up,
             "volume_down": self._volume_down,
             "volume_mute": lambda _a: self._volume_mute(),
@@ -757,6 +859,58 @@ class ToolExecutor:
         if closed_any:
             return f"Closed {name}."
         return f"Couldn't close '{name}' (it may not be running)."
+
+    def _is_local_music_playing(self) -> bool:
+        if not (self.music._mixer_ready and pygame is not None):
+            return False
+        try:
+            return bool(pygame.mixer.music.get_busy())
+        except Exception:
+            return False
+
+    def _pause_media(self) -> str:
+        if self._is_local_music_playing():
+            return self.music.pause()
+        if IS_WINDOWS:
+            player = _focus_video_player_window()
+            if player:
+                _press_vk_windows(VK_SPACE, times=1)
+                return f"Paused/Toggled {player}."
+        return self.music.pause()
+
+    def _resume_media(self) -> str:
+        if self.music.paused:
+            return self.music.resume()
+        if IS_WINDOWS:
+            player = _focus_video_player_window()
+            if player:
+                _press_vk_windows(VK_SPACE, times=1)
+                return f"Playing/Toggled {player}."
+        return self.music.resume()
+
+    def _seek_media(self, args: Dict[str, Any], forward: bool) -> str:
+        try:
+            seconds = int(args.get("seconds", 10))
+        except (TypeError, ValueError):
+            seconds = 10
+        seconds = max(5, min(seconds, 120))
+        taps = max(1, min(round(seconds / 5), 24))
+        approx_secs = taps * 5
+        direction = "Forward" if forward else "Back"
+        if not IS_WINDOWS:
+            return f"[Preview on non-Windows] Would seek {direction.lower()} ~{approx_secs}s in player."
+        player = _focus_video_player_window()
+        if not player:
+            return "No open movie player (KMPlayer/VLC) found."
+        vk = VK_RIGHT if forward else VK_LEFT
+        _press_vk_windows(vk, times=taps, gap_sec=0.05)
+        return f"{direction} ~{approx_secs}s in {player}."
+
+    def _seek_forward(self, args: Dict[str, Any]) -> str:
+        return self._seek_media(args, forward=True)
+
+    def _seek_backward(self, args: Dict[str, Any]) -> str:
+        return self._seek_media(args, forward=False)
 
     def _volume_up(self, args: Dict[str, Any]) -> str:
         steps = max(1, min(int(args.get("steps", 5)), 20))

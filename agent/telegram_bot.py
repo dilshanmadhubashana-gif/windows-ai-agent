@@ -30,9 +30,12 @@ def _remote_keyboard(tts_enabled: bool) -> Dict[str, Any]:
     return {
         "inline_keyboard": [
             [
-                {"text": "🎵 Music", "callback_data": "cmd:play music"},
+                {"text": "⏪ -10s", "callback_data": "cmd:back 10"},
+                {"text": "⏩ +10s", "callback_data": "cmd:forward 10"},
+            ],
+            [
+                {"text": "▶ Play", "callback_data": "cmd:resume"},
                 {"text": "⏸ Pause", "callback_data": "cmd:pause"},
-                {"text": "⏭ Next", "callback_data": "cmd:next"},
             ],
             [
                 {"text": "🔊 Vol +", "callback_data": "cmd:volume up"},
@@ -40,9 +43,14 @@ def _remote_keyboard(tts_enabled: bool) -> Dict[str, Any]:
                 {"text": "🔇 Mute", "callback_data": "cmd:mute"},
             ],
             [
+                {"text": "🎵 Music", "callback_data": "cmd:play music"},
+                {"text": "⏭ Next", "callback_data": "cmd:next"},
                 {"text": "🎬 Films", "callback_data": "cmd:list movies"},
+            ],
+            [
                 {"text": "💻 RAM", "callback_data": "cmd:ram"},
                 {"text": "🔒 Lock", "callback_data": "cmd:lock pc"},
+                {"text": "📊 Status", "callback_data": "cmd:status"},
             ],
             [
                 {"text": "Offline", "callback_data": "mode:offline"},
@@ -54,7 +62,6 @@ def _remote_keyboard(tts_enabled: bool) -> Dict[str, Any]:
                     "text": "PC Voice: ON" if tts_enabled else "PC Voice: MUTED",
                     "callback_data": "tts:toggle",
                 },
-                {"text": "📊 Status", "callback_data": "cmd:status"},
             ],
         ]
     }

@@ -693,5 +693,67 @@ class TestCloseFolderAndApp(unittest.TestCase):
                 self.assertEqual(mock_run.call_args_list[1][0][0], ["taskkill", "/IM", "KMPlayer.exe", "/F"])
 
 
+class TestMoviePlaybackControls(unittest.TestCase):
+    def test_seek_and_play_pause_routing_english_singlish_sinhala(self):
+        cases = [
+            ("forward 10", "seek_forward", 10),
+            ("forward 10s", "seek_forward", 10),
+            ("skip forward", "seek_forward", 10),
+            ("forward 20s", "seek_forward", 20),
+            ("back 10", "seek_backward", 10),
+            ("rewind 10s", "seek_backward", 10),
+            ("10s issarahata ganna", "seek_forward", 10),
+            ("passata ganna", "seek_backward", 10),
+            ("තත්පර 10ක් ඉස්සරහට", "seek_forward", 10),
+            ("පස්සට ගන්න", "seek_backward", 10),
+            ("ඉස්සරහට ගන්න", "seek_forward", 10),
+        ]
+        for phrase, tool, secs in cases:
+            res = route_command(phrase)
+            self.assertIsNotNone(res, msg=f"Failed to route: {phrase}")
+            self.assertEqual(res["tool"], tool, msg=f"Wrong tool for: {phrase}")
+            self.assertEqual(res["args"]["seconds"], secs, msg=f"Wrong seconds for: {phrase}")
+
+        self.assertEqual(route_command("play")["tool"], "resume_music")
+        self.assertEqual(route_command("ප්ලේ කරන්න")["tool"], "resume_music")
+        self.assertEqual(route_command("pause")["tool"], "pause_music")
+        self.assertEqual(route_command("පෝස් කරන්න")["tool"], "pause_music")
+
+    def test_seek_and_pause_focus_kmplayer_and_send_keys(self):
+        import agent.tools as tools_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(agent_mode="offline", music_dir=tmp)
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            with patch.object(tools_mod, "IS_WINDOWS", True), patch.object(
+                tools_mod, "_focus_video_player_window", return_value="KMPlayer"
+            ), patch.object(tools_mod, "_press_vk_windows") as mock_key:
+                msg_f = agent.tools._seek_forward({"seconds": 10})
+                self.assertIn("Forward ~10s", msg_f)
+                mock_key.assert_called_with(tools_mod.VK_RIGHT, times=2, gap_sec=0.05)
+
+                msg_b = agent.tools._seek_backward({"seconds": 10})
+                self.assertIn("Back ~10s", msg_b)
+                mock_key.assert_called_with(tools_mod.VK_LEFT, times=2, gap_sec=0.05)
+
+                msg_p = agent.tools._pause_media()
+                self.assertIn("Paused/Toggled KMPlayer", msg_p)
+                mock_key.assert_called_with(tools_mod.VK_SPACE, times=1)
+
+                msg_r = agent.tools._resume_media()
+                self.assertIn("Playing/Toggled KMPlayer", msg_r)
+                mock_key.assert_called_with(tools_mod.VK_SPACE, times=1)
+
+    def test_telegram_keyboard_has_seek_play_pause_buttons(self):
+        from agent.telegram_bot import _remote_keyboard
+
+        kb = _remote_keyboard(tts_enabled=True)
+        callbacks = [btn["callback_data"] for row in kb["inline_keyboard"] for btn in row]
+        self.assertIn("cmd:back 10", callbacks)
+        self.assertIn("cmd:forward 10", callbacks)
+        self.assertIn("cmd:resume", callbacks)
+        self.assertIn("cmd:pause", callbacks)
+
+
 if __name__ == "__main__":
     unittest.main()

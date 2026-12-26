@@ -335,7 +335,6 @@ class AgentApp(ctk.CTk):
     def _open_settings(self) -> None:
         def _apply(updated: AgentConfig) -> None:
             old_tg_token = self.agent.config.telegram_bot_token
-            old_tg_uid = self.agent.config.telegram_allowed_user_id
             was_running = self.telegram is not None and self.telegram.is_running
             self.agent.reload_config(updated)
             self._refresh_tts_btn()
@@ -344,11 +343,9 @@ class AgentApp(ctk.CTk):
             if was_running or (updated.telegram_autostart and updated.telegram_bot_token):
                 if not updated.telegram_bot_token:
                     self._stop_telegram(announce=False)
-                elif (
-                    not was_running
-                    or old_tg_token != updated.telegram_bot_token
-                    or old_tg_uid != updated.telegram_allowed_user_id
-                ):
+                elif was_running and old_tg_token == updated.telegram_bot_token and self.telegram is not None:
+                    self.telegram.allowed_user_id = (updated.telegram_allowed_user_id or "").strip()
+                else:
                     self._stop_telegram(announce=False)
                     self._start_telegram(silent_missing=True)
             self._refresh_tg_popup_controls()

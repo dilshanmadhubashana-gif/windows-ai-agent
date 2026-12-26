@@ -754,6 +754,47 @@ class TestMoviePlaybackControls(unittest.TestCase):
         self.assertIn("cmd:resume", callbacks)
         self.assertIn("cmd:pause", callbacks)
 
+    def test_persistent_bottom_remote_bar_and_button_dispatch(self):
+        from agent.telegram_bot import TelegramBotRemote
+        from agent.tools import NotesStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AgentConfig(
+                agent_mode="offline",
+                music_dir=tmp,
+                tts_enabled=False,
+                telegram_bot_token="123:FAKE",
+                telegram_allowed_user_id="111222",
+            )
+            agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+            agent.tools.notes = NotesStore(Path(tmp) / "notes.json")
+            bot = TelegramBotRemote(agent=agent, token="123:FAKE", allowed_user_id="111222")
+            sent = []
+            bot._send_message = lambda chat_id, text, reply_markup=None: sent.append((chat_id, text, reply_markup))
+
+            # /start pins the persistent bottom Reply Keyboard
+            bot._handle_update({"message": {"chat": {"id": 42}, "from": {"id": 111222}, "text": "/start"}})
+            self.assertEqual(len(sent), 1)
+            markup = sent[-1][2]
+            self.assertTrue(markup.get("is_persistent"))
+            self.assertTrue(markup.get("resize_keyboard"))
+            labels = [btn["text"] for row in markup["keyboard"] for btn in row]
+            for expected in ("⏪ -10s", "⏩ +10s", "▶ Play", "⏸ Pause", "🔊 Vol +", "🔉 Vol -", "🔇 Mute", "⚙ Menu"):
+                self.assertIn(expected, labels)
+
+            # Tapping bottom bar button runs mapped command
+            with patch.object(agent, "process", wraps=agent.process) as mock_proc:
+                bot._handle_update({"message": {"chat": {"id": 42}, "from": {"id": 111222}, "text": "⏩ +10s"}})
+                mock_proc.assert_called_once_with("forward 10")
+
+            # Tapping ⚙ Menu opens inline mode/voice keyboard
+            bot._handle_update({"message": {"chat": {"id": 42}, "from": {"id": 111222}, "text": "⚙ Menu"}})
+            self.assertIn("inline_keyboard", sent[-1][2])
+
+            # /hide removes persistent bottom keyboard
+            bot._handle_update({"message": {"chat": {"id": 42}, "from": {"id": 111222}, "text": "/hide"}})
+            self.assertTrue(sent[-1][2].get("remove_keyboard"))
+
 
 if __name__ == "__main__":
     unittest.main()

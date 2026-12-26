@@ -67,6 +67,37 @@ def _remote_keyboard(tts_enabled: bool) -> Dict[str, Any]:
     }
 
 
+REPLY_BUTTON_COMMANDS: Dict[str, str] = {
+    "⏪ -10s": "back 10",
+    "⏩ +10s": "forward 10",
+    "▶ Play": "resume",
+    "⏸ Pause": "pause",
+    "🔊 Vol +": "volume up",
+    "🔉 Vol -": "volume down",
+    "🔇 Mute": "mute",
+    "🎬 Films": "list movies",
+    "🎵 Music": "play music",
+    "⏭ Next": "next",
+    "💻 RAM": "ram",
+    "🔒 Lock": "lock pc",
+}
+
+
+def _persistent_remote_bar() -> Dict[str, Any]:
+    """Always-on bottom Reply Keyboard pinned above the Telegram keyboard."""
+    return {
+        "keyboard": [
+            [{"text": "⏪ -10s"}, {"text": "⏩ +10s"}],
+            [{"text": "▶ Play"}, {"text": "⏸ Pause"}],
+            [{"text": "🔊 Vol +"}, {"text": "🔉 Vol -"}, {"text": "🔇 Mute"}],
+            [{"text": "🎬 Films"}, {"text": "🎵 Music"}, {"text": "⏭ Next"}],
+            [{"text": "💻 RAM"}, {"text": "🔒 Lock"}, {"text": "⚙ Menu"}],
+        ],
+        "resize_keyboard": True,
+        "is_persistent": True,
+    }
+
+
 def _confirm_keyboard() -> Dict[str, Any]:
     return {
         "inline_keyboard": [
@@ -288,14 +319,35 @@ class TelegramBotRemote:
         if not text:
             return
         low = text.lower().split()[0]
-        if low in {"/start", "/menu", "/remote", "/buttons"}:
+        if low in {"/start", "/remote", "/buttons"}:
             eff = "ONLINE" if self.agent.is_effectively_online() else "OFFLINE"
             self._send_message(
                 chat_id,
                 f"PC AI Agent connected! ({eff} mode)\n"
-                "Send any Sinhala/English text or a Voice Note 🎙, or use the buttons below:",
+                "Remote bar pinned at the bottom! Send any Sinhala/English text or a Voice Note 🎙 anytime.\n"
+                "(/menu for Mode & PC Voice toggle • /hide to hide the bar)",
+                reply_markup=_persistent_remote_bar(),
+            )
+            return
+        if low == "/menu" or text == "⚙ Menu":
+            eff = "ONLINE" if self.agent.is_effectively_online() else "OFFLINE"
+            self._send_message(
+                chat_id,
+                f"Quick Settings ({eff} mode):",
                 reply_markup=_remote_keyboard(self.agent.config.tts_enabled),
             )
+            return
+        if low == "/hide":
+            self._send_message(
+                chat_id,
+                "Remote bar hidden. Send /start anytime to bring it back!",
+                reply_markup={"remove_keyboard": True},
+            )
+            return
+
+        mapped_cmd = REPLY_BUTTON_COMMANDS.get(text)
+        if mapped_cmd is not None:
+            self._run_command(chat_id, mapped_cmd, display_label=text)
             return
 
         self._run_command(chat_id, text)

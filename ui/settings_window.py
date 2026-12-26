@@ -22,7 +22,7 @@ class SettingsWindow(ctk.CTkToplevel):
     ) -> None:
         super().__init__(master)
         self.title("Agent Settings")
-        self.geometry("520x620")
+        self.geometry("520x640")
         self.resizable(False, False)
         self.transient(master)
         self.grab_set()
@@ -135,6 +135,23 @@ class SettingsWindow(ctk.CTkToplevel):
             anchor="w", pady=(6, 4)
         )
 
+        ctk.CTkLabel(
+            scroll,
+            text="Telegram Bot Remote (Phone control over any network)",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(14, 2))
+        self.tg_token_entry = self._add_field(
+            scroll, "Telegram Bot Token (from @BotFather)", config.telegram_bot_token, show="*"
+        )
+        self.tg_user_id_entry = self._add_field(
+            scroll, "Telegram Allowed User ID (blank first to get your ID)", config.telegram_allowed_user_id
+        )
+        self.tg_autostart_var = ctk.BooleanVar(value=config.telegram_autostart)
+        ctk.CTkCheckBox(scroll, text="Auto-start Telegram Bot on launch", variable=self.tg_autostart_var).pack(
+            anchor="w", pady=(6, 4)
+        )
+
         self.save_status = ctk.CTkLabel(self, text="", font=ctk.CTkFont(size=11), text_color="#f59e0b")
         self.save_status.pack(fill="x", padx=16, pady=(0, 2))
 
@@ -224,6 +241,9 @@ class SettingsWindow(ctk.CTkToplevel):
                 tts_rate=self._config.tts_rate,
                 remote_port=self._config.remote_port,
                 remote_pin=self._config.remote_pin,
+                telegram_bot_token=self.tg_token_entry.get().strip(),
+                telegram_allowed_user_id=self.tg_user_id_entry.get().strip(),
+                telegram_autostart=bool(self.tg_autostart_var.get()),
             )
             updated.save()
             self._on_save(updated)

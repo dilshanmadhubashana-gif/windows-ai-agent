@@ -423,5 +423,136 @@ class TestMobileRemote(unittest.TestCase):
                 srv.stop()
 
 
+class TestTelegramBot(unittest.TestCase):
+    def _make_bot(self, tmp: str, allowed_user_id: str = ""):
+        from agent.telegram_bot import TelegramBotRemote
+        from agent.tools import NotesStore
+
+        cfg = AgentConfig(
+            agent_mode="offline",
+            music_dir=tmp,
+            tts_enabled=False,
+            gemini_api_key="fake-key",
+            gemini_model="gemini-3.5-flash-lite",
+            telegram_bot_token="123:FAKE_TOKEN",
+            telegram_allowed_user_id=allowed_user_id,
+        )
+        agent = HybridAgent(config=cfg, internet_checker=lambda: False)
+        agent.config.save = MagicMock()
+        agent.tools.notes = NotesStore(Path(tmp) / "notes.json")
+        bot = TelegramBotRemote(agent=agent, token="123:FAKE_TOKEN", allowed_user_id=allowed_user_id)
+        sent = []
+        answered = []
+        bot._send_message = lambda chat_id, text, reply_markup=None: sent.append((chat_id, text, reply_markup))
+        bot._answer_callback = lambda cb_id, text="": answered.append((cb_id, text))
+        return bot, agent, sent, answered
+
+    def test_blank_allowed_user_id_replies_with_numeric_id_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot, agent, sent, _ = self._make_bot(tmp, allowed_user_id="")
+            bot._handle_update({"message": {"chat": {"id": 99}, "from": {"id": 555777}, "text": "note secret"}})
+            self.assertEqual(len(sent), 1)
+            self.assertIn("555777", sent[0][1])
+            self.assertNotIn("secret", agent.tools.notes.list_notes())
+
+    def test_unauthorized_user_is_silently_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot, agent, sent, answered = self._make_bot(tmp, allowed_user_id="111222")
+            bot._handle_update({"message": {"chat": {"id": 99}, "from": {"id": 999888}, "text": "note hacked"}})
+            self.assertEqual(sent, [])
+            self.assertNotIn("hacked", agent.tools.notes.list_notes())
+
+            bot._handle_update(
+                {
+                    "callback_query": {
+                        "id": "cb1",
+                        "from": {"id": 999888},
+                        "message": {"chat": {"id": 99}},
+                        "data": "cmd:note hacked",
+                    }
+                }
+            )
+            self.assertEqual(sent, [])
+            self.assertEqual(answered, [("cb1", "Unauthorized user.")])
+            self.assertNotIn("hacked", agent.tools.notes.list_notes())
+
+    def test_authorized_text_command_runs_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bot, agent, sent, _ = self._make_bot(tmp, allowed_user_id="111222")
+            bot._handle_update({"message": {"chat": {"id": 42}, "from": {"id": 111222}, "text": "note buy milk"}})
+            self.assertEqual(len(sent), 1)
+            self.assertIn("Saved note", sent[0][1])
+            self.assertIn("buy milk", agent.tools.notes.list_notes())
+
+    def test_authorized_confirm_and_cancel_callbacks(self):
+        from agent.core import PendingAction
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bot, agent, sent, answered = self._make_bot(tmp, allowed_user_id="111222")
+            agent.pending_action = PendingAction(
+                tool="shutdown_pc",
+                args={},
+                summary="Shut down PC?",
+            )
+            with patch.object(agent.tools, "execute", return_value="Shutting down!") as mock_exec:
+                bot._handle_update(
+                    {
+                        "callback_query": {
+                            "id": "cb_yes",
+                            "from": {"id": 111222},
+                            "message": {"chat": {"id": 42}},
+                            "data": "confirm:yes",
+                        }
+                    }
+                )
+                mock_exec.assert_called_once_with("shutdown_pc", {})
+            self.assertEqual(answered, [("cb_yes", "Confirmed")])
+            self.assertIn("Shutting down!", sent[-1][1])
+            self.assertIsNone(agent.pending_action)
+
+            agent.pending_action = PendingAction(
+                tool="shutdown_pc",
+                args={},
+                summary="Shut down PC?",
+            )
+            bot._handle_update(
+                {
+                    "callback_query": {
+                        "id": "cb_no",
+                        "from": {"id": 111222},
+                        "message": {"chat": {"id": 42}},
+                        "data": "confirm:no",
+                    }
+                }
+            )
+            self.assertEqual(answered[-1], ("cb_no", "Cancelled"))
+            self.assertIsNone(agent.pending_action)
+
+    def test_authorized_voice_note_transcribes_and_executes(self):
+        import agent.telegram_bot as tg_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bot, agent, sent, _ = self._make_bot(tmp, allowed_user_id="111222")
+            bot._download_file = MagicMock(return_value=b"OggSfakebytes")
+            with patch.object(tg_mod, "transcribe_voice_gemini", return_value="note voice test") as mock_tr:
+                bot._handle_update(
+                    {
+                        "message": {
+                            "chat": {"id": 42},
+                            "from": {"id": 111222},
+                            "voice": {"file_id": "file123"},
+                        }
+                    }
+                )
+                mock_tr.assert_called_once_with(
+                    b"OggSfakebytes",
+                    api_key="fake-key",
+                    model="gemini-3.5-flash-lite",
+                )
+            self.assertTrue(any("Heard: note voice test" in msg for _, msg, _ in sent))
+            self.assertTrue(any("Saved note" in msg for _, msg, _ in sent))
+            self.assertIn("voice test", agent.tools.notes.list_notes())
+
+
 if __name__ == "__main__":
     unittest.main()

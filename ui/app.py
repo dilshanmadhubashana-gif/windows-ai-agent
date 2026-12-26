@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from agent.core import AgentResponse, HybridAgent
 from agent.mobile_remote import MobileRemoteServer
+from agent.telegram_bot import TelegramBotRemote
 from config import AgentConfig
 from ui.clipboard import attach_copy_menu, copy_text_to_clipboard, enable_entry_clipboard
 from ui.settings_window import SettingsWindow
@@ -33,6 +34,11 @@ class AgentApp(ctk.CTk):
         self.listening = False
         self.busy = False
         self.remote: Optional[MobileRemoteServer] = None
+        self.telegram: Optional[TelegramBotRemote] = None
+        self._tg_status_text = "Stopped"
+        self._tg_status_lbl: Optional[ctk.CTkLabel] = None
+        self._tg_uid_lbl: Optional[ctk.CTkLabel] = None
+        self._tg_toggle_btn: Optional[ctk.CTkButton] = None
         self._remote_win: Optional[ctk.CTkToplevel] = None
 
         self.title("PC AI Agent — Hybrid Offline & Online")
@@ -56,6 +62,9 @@ class AgentApp(ctk.CTk):
             "Try: 'open chrome', 'play music', 'ram', 'note test', 'go offline', 'check emails', or tap the Mic button!",
             mode_used="system",
         )
+
+        if self.agent.config.telegram_autostart and self.agent.config.telegram_bot_token:
+            self.after(400, lambda: self._start_telegram(silent_missing=True))
 
     def _build_header(self) -> None:
         header = ctk.CTkFrame(self, corner_radius=0, fg_color="#171b24", height=60)
@@ -325,18 +334,124 @@ class AgentApp(ctk.CTk):
 
     def _open_settings(self) -> None:
         def _apply(updated: AgentConfig) -> None:
+            old_tg_token = self.agent.config.telegram_bot_token
+            old_tg_uid = self.agent.config.telegram_allowed_user_id
+            was_running = self.telegram is not None and self.telegram.is_running
             self.agent.reload_config(updated)
             self._refresh_tts_btn()
             self._refresh_status_badge()
             self._append_message("agent", "Settings saved!", mode_used="system")
+            if was_running or (updated.telegram_autostart and updated.telegram_bot_token):
+                if not updated.telegram_bot_token:
+                    self._stop_telegram(announce=False)
+                elif (
+                    not was_running
+                    or old_tg_token != updated.telegram_bot_token
+                    or old_tg_uid != updated.telegram_allowed_user_id
+                ):
+                    self._stop_telegram(announce=False)
+                    self._start_telegram(silent_missing=True)
+            self._refresh_tg_popup_controls()
 
         SettingsWindow(self, self.agent.config, on_save=_apply)
 
     def _on_close(self) -> None:
         if self.remote is not None:
             self.remote.stop()
+        if self.telegram is not None:
+            self.telegram.stop()
         self.agent.voice.stop()
         self.destroy()
+
+    def _refresh_remote_btn(self) -> None:
+        tg_on = self.telegram is not None and self.telegram.is_running
+        web_on = self.remote is not None and self.remote.is_running
+        if tg_on:
+            self.remote_btn.configure(fg_color="#1f8a70", text="TG ON")
+        elif web_on:
+            self.remote_btn.configure(fg_color="#1f8a70", text="Phone ON")
+        else:
+            self.remote_btn.configure(fg_color="#2a3140", text="Phone")
+
+    def _refresh_tg_popup_controls(self) -> None:
+        tg_on = self.telegram is not None and self.telegram.is_running
+        if self._tg_status_lbl is not None and self._tg_status_lbl.winfo_exists():
+            color = "#22c55e" if tg_on else "#9ca3af"
+            if "failed" in self._tg_status_text.lower() or "invalid" in self._tg_status_text.lower():
+                color = "#ef4444"
+            self._tg_status_lbl.configure(text=self._tg_status_text, text_color=color)
+        if self._tg_uid_lbl is not None and self._tg_uid_lbl.winfo_exists():
+            tg_uid = (self.agent.config.telegram_allowed_user_id or "").strip()
+            uid_note = f"Locked to User ID: {tg_uid}" if tg_uid else "User ID blank (message bot once to see your ID)"
+            self._tg_uid_lbl.configure(text=uid_note)
+        if self._tg_toggle_btn is not None and self._tg_toggle_btn.winfo_exists():
+            if tg_on:
+                self._tg_toggle_btn.configure(text="Stop Bot", fg_color="#a33b3b")
+            else:
+                self._tg_toggle_btn.configure(text="Start Bot", fg_color="#1f8a70")
+
+    def _on_telegram_status(self, message: str) -> None:
+        def _sync() -> None:
+            self._tg_status_text = message
+            self._refresh_remote_btn()
+            self._refresh_tg_popup_controls()
+            self._append_message("agent", message, mode_used="system")
+
+        self.after(0, _sync)
+
+    def _on_telegram_activity(self, user_text: str, resp: AgentResponse) -> None:
+        def _sync() -> None:
+            self._append_message("user", f"[TG] {user_text}")
+            if resp.pending_action is not None:
+                self._append_message("agent", resp.text, mode_used=resp.mode_used)
+                self._show_confirm(resp.pending_action.summary)
+            else:
+                self._hide_confirm()
+                self._append_message("agent", resp.text, mode_used=resp.mode_used)
+            self._refresh_tts_btn()
+            self._refresh_status_badge()
+
+        self.after(0, _sync)
+
+    def _start_telegram(self, silent_missing: bool = False) -> None:
+        token = (self.agent.config.telegram_bot_token or "").strip()
+        if not token:
+            if not silent_missing:
+                self._tg_status_text = "Add Bot Token in Settings first"
+                self._refresh_tg_popup_controls()
+                self._append_message(
+                    "agent",
+                    "Add your Telegram Bot Token in Settings (⚙) first, then click Start Bot.",
+                    mode_used="system",
+                )
+            return
+        if self.telegram is not None and self.telegram.is_running:
+            return
+        self.telegram = TelegramBotRemote(
+            agent=self.agent,
+            token=token,
+            allowed_user_id=self.agent.config.telegram_allowed_user_id,
+            on_activity=self._on_telegram_activity,
+            on_status=self._on_telegram_status,
+        )
+        try:
+            self._tg_status_text = "Connecting to Telegram..."
+            self.telegram.start()
+        except Exception as exc:
+            self._tg_status_text = f"Telegram failed: {exc}"
+            self._append_message("agent", self._tg_status_text, mode_used="system")
+        self._refresh_remote_btn()
+        self._refresh_tg_popup_controls()
+
+    def _stop_telegram(self, announce: bool = True) -> None:
+        if self.telegram is not None:
+            self.telegram.stop()
+            self.telegram = None
+        self._tg_status_text = "Stopped"
+        self._refresh_remote_btn()
+        self._refresh_tg_popup_controls()
+        if announce:
+            self._append_message("agent", "Telegram Bot stopped.", mode_used="system")
 
     def _on_remote_activity(self, user_text: str, resp: AgentResponse) -> None:
         def _sync() -> None:
@@ -364,75 +479,122 @@ class AgentApp(ctk.CTk):
                 full_url = self.remote.start()
             except OSError as exc:
                 self._append_message("agent", f"Couldn't start Mobile Remote: {exc}", mode_used="system")
-                return
-            if not self.agent.config.remote_pin:
-                self.agent.config.remote_pin = self.remote.pin
-                self.agent.config.save()
-            self.remote_btn.configure(fg_color="#1f8a70", text="Phone ON")
-            self._append_message(
-                "agent",
-                f"Android Mobile Remote started!\nOpen in phone Chrome (same Wi-Fi or Hotspot):\n{full_url}\nPIN: {self.remote.pin}",
-                mode_used="system",
-            )
+                full_url = ""
+            else:
+                if not self.agent.config.remote_pin:
+                    self.agent.config.remote_pin = self.remote.pin
+                    self.agent.config.save()
+                self._refresh_remote_btn()
         else:
             full_url = self.remote.url(include_pin=True)
 
         if self._remote_win is not None and self._remote_win.winfo_exists():
+            self._refresh_tg_popup_controls()
             self._remote_win.focus()
             return
 
         win = ctk.CTkToplevel(self)
         self._remote_win = win
-        win.title("Android Mobile Remote")
-        win.geometry("430x290")
+        win.title("Phone Remote — Telegram & Local Web")
+        win.geometry("440x430")
         win.resizable(False, False)
         win.transient(self)
 
-        ctk.CTkLabel(win, text="Control PC from your Android phone", font=ctk.CTkFont(size=15, weight="bold")).pack(
-            pady=(16, 6)
-        )
+        # --- Telegram Bot Remote (recommended) ---
         ctk.CTkLabel(
             win,
-            text="Connect phone & PC to the same Wi-Fi\n(or turn ON Phone Mobile Hotspot — works offline!)",
-            font=ctk.CTkFont(size=12),
+            text="Telegram Bot Remote (Recommended)",
+            font=ctk.CTkFont(size=15, weight="bold"),
+        ).pack(pady=(14, 2))
+        ctk.CTkLabel(
+            win,
+            text="Works over 4G / 5G / Wi-Fi / Bluetooth — no IP or Firewall needed!\nSupports Sinhala/English voice notes & inline buttons.",
+            font=ctk.CTkFont(size=11),
             text_color="#9ca3af",
             justify="center",
-        ).pack(pady=(0, 10))
+        ).pack(pady=(0, 8))
 
-        base_url = self.remote.url(include_pin=False)
+        tg_box = ctk.CTkFrame(win, fg_color="#1b212e", corner_radius=10)
+        tg_box.pack(fill="x", padx=20, pady=4)
+        self._tg_status_lbl = ctk.CTkLabel(
+            tg_box,
+            text=self._tg_status_text,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#22c55e" if (self.telegram and self.telegram.is_running) else "#9ca3af",
+            wraplength=360,
+        )
+        self._tg_status_lbl.pack(anchor="w", padx=14, pady=(10, 4))
+
+        tg_uid = (self.agent.config.telegram_allowed_user_id or "").strip()
+        uid_note = f"Locked to User ID: {tg_uid}" if tg_uid else "User ID blank (message bot once to see your ID)"
+        self._tg_uid_lbl = ctk.CTkLabel(
+            tg_box,
+            text=uid_note,
+            font=ctk.CTkFont(size=11),
+            text_color="#93c5fd",
+        )
+        self._tg_uid_lbl.pack(anchor="w", padx=14, pady=(0, 8))
+
+        tg_btns = ctk.CTkFrame(tg_box, fg_color="transparent")
+        tg_btns.pack(fill="x", padx=14, pady=(0, 10))
+
+        def _toggle_tg() -> None:
+            if self.telegram is not None and self.telegram.is_running:
+                self._stop_telegram()
+            else:
+                self._start_telegram()
+
+        self._tg_toggle_btn = ctk.CTkButton(
+            tg_btns,
+            text="Stop Bot" if (self.telegram and self.telegram.is_running) else "Start Bot",
+            fg_color="#a33b3b" if (self.telegram and self.telegram.is_running) else "#1f8a70",
+            width=110,
+            command=_toggle_tg,
+        )
+        self._tg_toggle_btn.pack(side="left")
+        ctk.CTkButton(
+            tg_btns,
+            text="Open Settings",
+            fg_color="#2a3140",
+            width=120,
+            command=self._open_settings,
+        ).pack(side="right")
+
+        # --- Local Wi-Fi / Hotspot Web Remote ---
+        ctk.CTkLabel(
+            win,
+            text="Local Wi-Fi / Hotspot Web Remote",
+            font=ctk.CTkFont(size=13, weight="bold"),
+        ).pack(pady=(16, 4))
+
+        base_url = self.remote.url(include_pin=False) if self.remote else "Unavailable"
+        pin_text = self.remote.pin if self.remote else "-"
         info = ctk.CTkFrame(win, fg_color="#1b212e", corner_radius=10)
         info.pack(fill="x", padx=20, pady=4)
-        ctk.CTkLabel(info, text=f"URL:  {base_url}", font=ctk.CTkFont(size=13, weight="bold")).pack(
+        ctk.CTkLabel(info, text=f"URL:  {base_url}", font=ctk.CTkFont(size=12, weight="bold")).pack(
             anchor="w", padx=14, pady=(10, 2)
         )
-        ctk.CTkLabel(info, text=f"PIN:  {self.remote.pin}", font=ctk.CTkFont(size=14, weight="bold"), text_color="#22c55e").pack(
+        ctk.CTkLabel(info, text=f"PIN:  {pin_text}", font=ctk.CTkFont(size=13, weight="bold"), text_color="#22c55e").pack(
             anchor="w", padx=14, pady=(2, 10)
         )
 
-        ctk.CTkLabel(
-            win,
-            text="Tip: Tap the text box & use Gboard Mic for Sinhala/English voice!",
-            font=ctk.CTkFont(size=11),
-            text_color="#93c5fd",
-        ).pack(pady=(6, 10))
-
         btns = ctk.CTkFrame(win, fg_color="transparent")
-        btns.pack(fill="x", padx=20, pady=(4, 14))
+        btns.pack(fill="x", padx=20, pady=(10, 14))
 
-        def _stop() -> None:
+        def _stop_web() -> None:
             if self.remote is not None:
                 self.remote.stop()
-            self.remote_btn.configure(fg_color="#2a3140", text="Phone")
-            self._append_message("agent", "Mobile Remote stopped.", mode_used="system")
+            self._refresh_remote_btn()
+            self._append_message("agent", "Local Web Remote stopped.", mode_used="system")
             win.destroy()
 
-        ctk.CTkButton(btns, text="Stop Remote", fg_color="#a33b3b", width=110, command=_stop).pack(side="left")
+        ctk.CTkButton(btns, text="Stop Web Remote", fg_color="#a33b3b", width=130, command=_stop_web).pack(side="left")
         ctk.CTkButton(
             btns,
             text="Copy Link + PIN",
             fg_color="#1f8a70",
             width=130,
-            command=lambda: copy_text_to_clipboard(win, full_url),
+            command=lambda: copy_text_to_clipboard(win, full_url) if full_url else None,
         ).pack(side="right")
 
     def _on_send_clicked(self) -> None:

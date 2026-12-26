@@ -51,6 +51,9 @@ class AgentConfig:
     tts_rate: int = 175
     remote_port: int = 8765
     remote_pin: str = ""
+    telegram_bot_token: str = ""
+    telegram_allowed_user_id: str = ""
+    telegram_autostart: bool = False
     user_name: str = "machan"
 
     @classmethod
@@ -69,6 +72,9 @@ class AgentConfig:
 
         tts_raw = _get("TTS_ENABLED", "true").lower()
         tts_enabled = tts_raw in {"1", "true", "yes", "on"}
+
+        tg_auto_raw = _get("TELEGRAM_AUTOSTART", "false").lower()
+        telegram_autostart = tg_auto_raw in {"1", "true", "yes", "on"}
 
         try:
             tts_rate = int(_get("TTS_RATE", "175"))
@@ -100,6 +106,9 @@ class AgentConfig:
             tts_rate=tts_rate,
             remote_port=remote_port,
             remote_pin=_get("REMOTE_PIN", ""),
+            telegram_bot_token=_get("TELEGRAM_BOT_TOKEN", ""),
+            telegram_allowed_user_id=_get("TELEGRAM_ALLOWED_USER_ID", ""),
+            telegram_autostart=telegram_autostart,
         )
 
     def save(self, env_path: Path | None = None) -> None:
@@ -125,6 +134,9 @@ class AgentConfig:
             "TTS_RATE": str(self.tts_rate),
             "REMOTE_PORT": str(self.remote_port),
             "REMOTE_PIN": self.remote_pin,
+            "TELEGRAM_BOT_TOKEN": self.telegram_bot_token,
+            "TELEGRAM_ALLOWED_USER_ID": self.telegram_allowed_user_id,
+            "TELEGRAM_AUTOSTART": "true" if self.telegram_autostart else "false",
         }
         existing.update(updates)
         lines = [

@@ -79,8 +79,10 @@ def transcribe_voice_gemini(ogg_bytes: bytes, api_key: str, model: str = "gemini
         raise RuntimeError("Gemini API Key is missing — add it in PC Settings to use Telegram voice notes.")
     client = genai.Client(api_key=api_key)
     prompt = (
-        "Transcribe this short voice command exactly as spoken (keep Sinhala in Sinhala script, "
-        "English in English, or mixed naturally). Output ONLY the transcribed words, nothing else."
+        "Transcribe this short Windows PC voice command exactly as spoken (keep Sinhala in Sinhala script, "
+        "English in English, or mixed naturally). Common names include KMPlayer, Chrome, Notepad, VLC, "
+        "WhatsApp, Telegram, VS Code, YouTube, This PC, Downloads, Desktop, Documents, Pictures, Videos. "
+        "Output ONLY the transcribed words, nothing else."
     )
     response = client.models.generate_content(
         model=model or "gemini-3.5-flash-lite",

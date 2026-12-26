@@ -630,9 +630,11 @@ class TestCloseFolderAndApp(unittest.TestCase):
             ("close chrome", "chrome"),
             ("chrome close karanna", "chrome"),
             ("kmplayer wahanna", "kmplayer"),
+            ("km player eka wahanna", "km player"),
             ("ක්‍රෝම් ක්ලෝස් කරන්න", "chrome"),
             ("නෝට්පෑඩ් වහන්න", "notepad"),
             ("කේඑම් ප්ලේයර් වහන්න", "kmplayer"),
+            ("කේඑම් ප්ලේයර් එක වහන්න", "kmplayer"),
         ]
         for phrase, expected in app_cases:
             res = route_command(phrase)

@@ -231,7 +231,7 @@ def route_command(text: str) -> Optional[CommandIntent]:
             return _action("open_website", {"url": urls[target]})
         return _action("open_app", {"name": target})
 
-    m = re.match(r"^(.+?)\s+(?:open karanna|launch karanna)$", low)
+    m = re.match(r"^(.+?)(?:\s+eka)?\s+(?:open karanna|launch karanna)$", low)
     if m:
         app_raw = m.group(1).strip()
         return _action("open_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
@@ -265,7 +265,7 @@ def route_command(text: str) -> Optional[CommandIntent]:
     m = re.match(r"^([a-z]\s+drive)(?:\s+eka)?\s+(?:close karanna|wahanna|off karanna)$", low)
     if m:
         return _action("close_folder", {"name": m.group(1).strip()})
-    m = re.match(r"^(.+?)\s+(?:close karanna|wahanna|off karanna)$", low)
+    m = re.match(r"^(.+?)(?:\s+eka)?\s+(?:close karanna|wahanna|off karanna)$", low)
     if m and m.group(1).strip() in _folder_aliases:
         return _action("close_folder", {"name": m.group(1).strip()})
     # Sinhala close folder/drive
@@ -281,17 +281,17 @@ def route_command(text: str) -> Optional[CommandIntent]:
     )
     if m:
         return _action("close_folder", {"name": f"{m.group(1).strip()} drive"})
-    m = re.match(r"^(.+?)\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$", low)
+    m = re.match(r"^(.+?)(?:\s+එක)?\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$", low)
     if m and m.group(1).strip() in _folder_aliases:
         return _action("close_folder", {"name": m.group(1).strip()})
 
     # Close App (Sinhala / Singlish / English)
-    m = re.match(r"^(.+?)\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$", low)
+    m = re.match(r"^(.+?)(?:\s+එක)?\s+(?:ක්ලෝස් කරන්න|වහන්න|ඕෆ් කරන්න)$", low)
     if m:
         app_raw = m.group(1).strip()
         if app_raw not in {"මේක", "වින්ඩෝ", "වින්ඩෝව"}:
             return _action("close_app", {"name": SINHALA_APPS.get(app_raw, app_raw)})
-    m = re.match(r"^(.+?)\s+(?:close karanna|wahanna|off karanna)$", low)
+    m = re.match(r"^(.+?)(?:\s+eka)?\s+(?:close karanna|wahanna|off karanna)$", low)
     if m:
         app_raw = m.group(1).strip()
         if app_raw not in {"pc", "computer", "agent", "this", "window", "music", "song", "sinduwa"}:
